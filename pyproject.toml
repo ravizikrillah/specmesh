@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "specmesh"
+version = "0.1.0"
+description = "Deterministic Cross-Artifact Semantic Coherence & Pre-Refinement Gate for System Analysts"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "sqlglot>=25.0",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+specmesh = "specmesh.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/specmesh"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

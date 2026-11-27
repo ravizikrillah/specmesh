@@ -1,0 +1,322 @@
+"""Deterministic cross-artifact rule engine (RULE-SEQ-01, DB-01, FSM-01, ERR-01, ASYNC-01)."""
+
+from __future__ import annotations
+
+from specmesh.graph import SemanticArchitectureGraph
+from specmesh.models import CoherenceFinding, Severity
+
+DEFAULT_RULE_SEVERITIES: dict[str, Severity] = {
+    "RULE-SEQ-01": Severity.ERROR,
+    "RULE-DB-01": Severity.ERROR,
+    "RULE-FSM-01": Severity.ERROR,
+    "RULE-ERR-01": Severity.ERROR,
+    "RULE-ASYNC-01": Severity.WARNING,
+}
+
+
+def evaluate_rules(
+    graph: SemanticArchitectureGraph,
+    severity_overrides: dict[str, str] | None = None,
+) -> list[CoherenceFinding]:
+    """Run all 5 deterministic cross-artifact coherence rules on ``graph``."""
+    severities = dict(DEFAULT_RULE_SEVERITIES)
+    for rule_id, sev_str in (severity_overrides or {}).items():
+        severities[rule_id] = Severity(sev_str.lower())
+
+    findings: list[CoherenceFinding] = []
+    findings.extend(_rule_seq_01(graph, severities["RULE-SEQ-01"]))
+    findings.extend(_rule_db_01(graph, severities["RULE-DB-01"]))
+    findings.extend(_rule_fsm_01(graph, severities["RULE-FSM-01"]))
+    findings.extend(_rule_err_01(graph, severities["RULE-ERR-01"]))
+    findings.extend(_rule_async_01(graph, severities["RULE-ASYNC-01"]))
+    return findings
+
+
+def _rule_seq_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[CoherenceFinding]:
+    """Sequence-to-Contract Reachability."""
+    findings: list[CoherenceFinding] = []
+    contract_endpoints = {
+        n.name
+        for n in graph.nodes_by_type("Endpoint")
+        if n.metadata.get("source") in ("openapi", "markdown_ifa")
+    }
+    contract_rpcs = {
+        n.name
+        for n in graph.nodes_by_type("RpcMethod")
+        if n.metadata.get("source") in ("protobuf", "markdown_ifa")
+    }
+    contract_fields = {n.name for n in graph.nodes_by_type("ContractField")}
+
+    # Only enforce if at least one contract endpoint/RPC exists in the workspace
+    if contract_endpoints:
+        for ep in graph.nodes_by_type("Endpoint"):
+            if ep.metadata.get("source") != "sequence_call":
+                continue
+            if ep.name not in contract_endpoints:
+                findings.append(
+                    CoherenceFinding(
+                        rule_id="RULE-SEQ-01",
+                        severity=severity,
+                        message=f"Sequence diagram calls '{ep.name}', which is missing from API contracts.",
+                        artifact_path=ep.artifact_path,
+                        line=ep.line,
+                        refinement_role="Backend",
+                        refinement_question=(
+                            f"Sequence flow `{ep.artifact_path}` (L{ep.line}) calls `{ep.name}`, "
+                            "but it is not defined in OpenAPI or Markdown IFA. Should the contract be added or is the path outdated?"
+                        ),
+                    )
+                )
+            for field_name in ep.metadata.get("referenced_fields") or []:
+                if contract_fields and field_name not in contract_fields:
+                    findings.append(
+                        CoherenceFinding(
+                            rule_id="RULE-SEQ-01",
+                            severity=severity,
+                            message=(
+                                f"Sequence diagram references payload field '{field_name}' for "
+                                f"'{ep.name}', missing from contract fields."
+                            ),
+                            artifact_path=ep.artifact_path,
+                            line=ep.line,
+                            refinement_role="Backend",
+                            refinement_question=(
+                                f"Payload field `{field_name}` appears in `{ep.artifact_path}` (L{ep.line}) "
+                                f"for `{ep.name}` but is absent from the API contract schema. Is it required?"
+                            ),
+                        )
+                    )
+
+    if contract_rpcs:
+        for rpc in graph.nodes_by_type("RpcMethod"):
+            if rpc.metadata.get("source") != "sequence_call":
+                continue
+            if rpc.name not in contract_rpcs:
+                findings.append(
+                    CoherenceFinding(
+                        rule_id="RULE-SEQ-01",
+                        severity=severity,
+                        message=f"Sequence diagram calls gRPC '{rpc.name}', missing from .proto/IFA contracts.",
+                        artifact_path=rpc.artifact_path,
+                        line=rpc.line,
+                        refinement_role="Backend",
+                        refinement_question=(
+                            f"gRPC method `{rpc.name}` in `{rpc.artifact_path}` (L{rpc.line}) "
+                            "is missing from `.proto` / Markdown IFA. Should it be added?"
+                        ),
+                    )
+                )
+
+    return findings
+
+
+def _rule_db_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[CoherenceFinding]:
+    """Contract-to-DDL Type & Constraint Alignment."""
+    findings: list[CoherenceFinding] = []
+    columns_by_name: dict[str, list] = {}
+    for col in graph.nodes_by_type("Column"):
+        columns_by_name.setdefault(col.name.lower(), []).append(col)
+
+    if not columns_by_name:
+        return findings
+
+    for field in graph.nodes_by_type("ContractField"):
+        fname = field.name.lower()
+        if fname not in columns_by_name:
+            continue
+        for col in columns_by_name[fname]:
+            # 1. Optional in contract vs NOT NULL (without default) in DB
+            if (
+                field.metadata.get("required") is False
+                and col.metadata.get("not_null") is True
+                and col.metadata.get("has_default") is False
+            ):
+                findings.append(
+                    CoherenceFinding(
+                        rule_id="RULE-DB-01",
+                        severity=severity,
+                        message=(
+                            f"Field '{field.name}' is optional in contract ({field.artifact_path}:L{field.line}) "
+                            f"but NOT NULL without DEFAULT in table '{col.metadata.get('table')}' ({col.artifact_path})."
+                        ),
+                        artifact_path=field.artifact_path,
+                        line=field.line,
+                        related_artifact=col.artifact_path,
+                        refinement_role="Backend",
+                        refinement_question=(
+                            f"Field `{field.name}` is optional in `{field.artifact_path}` yet `NOT NULL` without a default "
+                            f"in `{col.metadata.get('table')}` (`{col.artifact_path}`). Should the column be nullable, have a default, or be required in the API?"
+                        ),
+                    )
+                )
+
+            # 2. maxLength > VARCHAR(n)
+            c_len = field.metadata.get("max_length")
+            db_len = col.metadata.get("max_length")
+            if isinstance(c_len, int) and isinstance(db_len, int) and c_len > db_len:
+                findings.append(
+                    CoherenceFinding(
+                        rule_id="RULE-DB-01",
+                        severity=severity,
+                        message=(
+                            f"Field '{field.name}' maxLength ({c_len}) exceeds DB column length ({db_len}) "
+                            f"in table '{col.metadata.get('table')}'."
+                        ),
+                        artifact_path=field.artifact_path,
+                        line=field.line,
+                        related_artifact=col.artifact_path,
+                        refinement_role="Backend",
+                        refinement_question=(
+                            f"Contract allows `{field.name}` up to {c_len} chars, but `{col.metadata.get('table')}.{col.name}` "
+                            f"only allows {db_len}. Which limit is authoritative?"
+                        ),
+                    )
+                )
+
+            # 3. Contract enum values missing in SQL CHECK/ENUM
+            c_enums = {str(v).upper() for v in (field.metadata.get("enum") or [])}
+            db_enums = {str(v).upper() for v in (col.metadata.get("enum") or [])}
+            if c_enums and db_enums:
+                missing_in_db = sorted(c_enums - db_enums)
+                if missing_in_db:
+                    findings.append(
+                        CoherenceFinding(
+                            rule_id="RULE-DB-01",
+                            severity=severity,
+                            message=(
+                                f"Field '{field.name}' enum values {missing_in_db} are missing from "
+                                f"SQL constraint in '{col.metadata.get('table')}'."
+                            ),
+                            artifact_path=field.artifact_path,
+                            line=field.line,
+                            related_artifact=col.artifact_path,
+                            refinement_role="Backend",
+                            refinement_question=(
+                                f"Enum values `{missing_in_db}` for `{field.name}` exist in `{field.artifact_path}` "
+                                f"but are missing from `{col.metadata.get('table')}` DDL constraint. Should the DB migration add them?"
+                            ),
+                        )
+                    )
+
+    return findings
+
+
+def _rule_fsm_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[CoherenceFinding]:
+    """State-Machine & Transition Completeness."""
+    findings: list[CoherenceFinding] = []
+    states = graph.nodes_by_type("State")
+    if not states:
+        return findings
+
+    # Check if SQL status column has ENUM/CHECK values
+    db_status_enums: set[str] = set()
+    db_status_file = ""
+    for col in graph.nodes_by_type("Column"):
+        if "status" in col.name.lower() or "state" in col.name.lower():
+            enums = {str(v).upper() for v in (col.metadata.get("enum") or [])}
+            if enums:
+                db_status_enums.update(enums)
+                db_status_file = col.artifact_path
+
+    if db_status_enums:
+        seen_states: set[str] = set()
+        for st in states:
+            if st.name in seen_states:
+                continue
+            seen_states.add(st.name)
+            if st.name not in db_status_enums:
+                findings.append(
+                    CoherenceFinding(
+                        rule_id="RULE-FSM-01",
+                        severity=severity,
+                        message=(
+                            f"State '{st.name}' in LLD ({st.artifact_path}:L{st.line}) is not allowed "
+                            f"by DB status constraint in '{db_status_file}'."
+                        ),
+                        artifact_path=st.artifact_path,
+                        line=st.line,
+                        related_artifact=db_status_file,
+                        refinement_role="PO",
+                        refinement_question=(
+                            f"LLD defines state `{st.name}` (`{st.artifact_path}` L{st.line}), "
+                            f"but `{db_status_file}` only allows {sorted(db_status_enums)}. Is `{st.name}` a valid persisted state?"
+                        ),
+                    )
+                )
+
+    return findings
+
+
+def _rule_err_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[CoherenceFinding]:
+    """Error Branch Symmetry between .puml and API/LLD matrices."""
+    findings: list[CoherenceFinding] = []
+    puml_errors = [
+        n for n in graph.nodes_by_type("ErrorCode") if n.artifact_path.endswith(".puml")
+    ]
+    if not puml_errors:
+        return findings
+
+    documented_errors = {
+        n.name.upper()
+        for n in graph.nodes_by_type("ErrorCode")
+        if not n.artifact_path.endswith(".puml")
+    }
+    if not documented_errors:
+        return findings
+
+    seen: set[tuple[str, str]] = set()
+    for err in puml_errors:
+        key = (err.name.upper(), err.artifact_path)
+        if key in seen:
+            continue
+        seen.add(key)
+        if err.name.upper() not in documented_errors:
+            findings.append(
+                CoherenceFinding(
+                    rule_id="RULE-ERR-01",
+                    severity=severity,
+                    message=(
+                        f"Error code '{err.name}' in sequence diagram ({err.artifact_path}:L{err.line}) "
+                        "is missing from OpenAPI responses / LLD Error Matrix."
+                    ),
+                    artifact_path=err.artifact_path,
+                    line=err.line,
+                    refinement_role="QA",
+                    refinement_question=(
+                        f"Sequence diagram `{err.artifact_path}` (L{err.line}) returns error `{err.name}`, "
+                        "but it is undocumented in the API responses and LLD Error Matrix. What is the exact HTTP/gRPC status and client handling?"
+                    ),
+                )
+            )
+
+    return findings
+
+
+def _rule_async_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[CoherenceFinding]:
+    """Async & Idempotency Guard."""
+    findings: list[CoherenceFinding] = []
+    db_cols = {col.name.lower() for col in graph.nodes_by_type("Column")}
+    contract_fields = {f.name.lower() for f in graph.nodes_by_type("ContractField")}
+    has_idempotency_anywhere = any("idempotency" in c for c in (db_cols | contract_fields))
+
+    for edge in graph.edges_by_type("MUTATES_TABLE"):
+        if edge.metadata.get("async_flow") and not edge.metadata.get("has_idempotency") and not has_idempotency_anywhere:
+            findings.append(
+                CoherenceFinding(
+                    rule_id="RULE-ASYNC-01",
+                    severity=severity,
+                    message=(
+                        f"Async flow mutates table '{edge.target_name}' ({edge.artifact_path}:L{edge.line}) "
+                        "without an idempotency_key in diagram, contracts, or DDL."
+                    ),
+                    artifact_path=edge.artifact_path,
+                    line=edge.line,
+                    refinement_role="Backend",
+                    refinement_question=(
+                        f"Async flow in `{edge.artifact_path}` (L{edge.line}) mutates `{edge.target_name}`. "
+                        "How are duplicate Kafka/webhook deliveries prevented (e.g., `idempotency_key` unique constraint)?"
+                    ),
+                )
+            )
+
+    return findings

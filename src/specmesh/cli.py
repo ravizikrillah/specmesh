@@ -1,0 +1,103 @@
+"""CLI entrypoint for SpecMesh."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+from specmesh.engine import SpecMesh, SpecMeshConfig
+from specmesh.outputs import format_questionnaire_markdown, format_sarif, format_terminal
+
+
+def _cmd_init(args: argparse.Namespace) -> int:
+    repo = Path(args.repo).resolve()
+    cfg_path = repo / "specmesh.yaml"
+    if not cfg_path.exists() or args.force:
+        cfg_path.write_text(SpecMeshConfig().to_yaml(), encoding="utf-8")
+        print(f"Initialized SpecMesh config at {cfg_path}")
+    else:
+        print(f"SpecMesh config already exists at {cfg_path}")
+    return 0
+
+
+def _cmd_check(args: argparse.Namespace) -> int:
+    repo = Path(args.repo).resolve()
+    mesh = SpecMesh(repo)
+    report = mesh.check()
+
+    if args.json_out:
+        out_p = Path(args.json_out)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(json.dumps(report.to_dict(), indent=2) + "\n", encoding="utf-8")
+
+    if args.sarif_out:
+        sarif_p = Path(args.sarif_out)
+        sarif_p.parent.mkdir(parents=True, exist_ok=True)
+        sarif_p.write_text(json.dumps(format_sarif(report), indent=2) + "\n", encoding="utf-8")
+
+    if args.questionnaire_out:
+        q_p = Path(args.questionnaire_out)
+        q_p.parent.mkdir(parents=True, exist_ok=True)
+        q_p.write_text(format_questionnaire_markdown(report), encoding="utf-8")
+
+    if args.format == "json":
+        print(json.dumps(report.to_dict(), indent=2))
+    elif args.format == "sarif":
+        print(json.dumps(format_sarif(report), indent=2))
+    else:
+        print(format_terminal(report))
+
+    return 0 if report.passed else 2
+
+
+def _cmd_questionnaire(args: argparse.Namespace) -> int:
+    repo = Path(args.repo).resolve()
+    report = SpecMesh(repo).check()
+    md = format_questionnaire_markdown(report)
+    if args.out:
+        out_p = Path(args.out)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(md, encoding="utf-8")
+        print(f"Wrote Refinement Gap Questionnaire to {out_p}")
+    else:
+        print(md)
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="specmesh",
+        description="Deterministic Cross-Artifact Semantic Coherence & Pre-Refinement Gate for System Analysts",
+    )
+    sub = parser.add_subparsers(dest="subcommand", required=True)
+
+    p_init = sub.add_parser("init", help="Create default specmesh.yaml")
+    p_init.add_argument("--repo", default=".")
+    p_init.add_argument("--force", action="store_true")
+    p_init.set_defaults(func=_cmd_init)
+
+    p_check = sub.add_parser("check", help="Run deterministic cross-artifact coherence check")
+    p_check.add_argument("--repo", default=".")
+    p_check.add_argument("--format", choices=["text", "json", "sarif"], default="text")
+    p_check.add_argument("--json-out", default=None, help="Write specmesh-report.json")
+    p_check.add_argument("--sarif-out", default=None, help="Write specmesh.sarif")
+    p_check.add_argument("--questionnaire-out", default=None, help="Write refinement questionnaire .md")
+    p_check.set_defaults(func=_cmd_check)
+
+    p_q = sub.add_parser("questionnaire", help="Generate Refinement Gap Questionnaire")
+    p_q.add_argument("--repo", default=".")
+    p_q.add_argument("--out", default=None)
+    p_q.set_defaults(func=_cmd_questionnaire)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

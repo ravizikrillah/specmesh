@@ -1,0 +1,126 @@
+"""PlantUML sequence diagram parser (.puml)."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from specmesh.models import SemanticEdge, SemanticNode
+
+_PARTICIPANT_RE = re.compile(
+    r"^\s*(?:participant|actor|boundary|control|entity|database|queue)\s+\"?([A-Za-z0-9_.\-]+)\"?",
+    re.IGNORECASE,
+)
+_MSG_RE = re.compile(
+    r"^\s*([A-Za-z0-9_.\-]+)\s*(?:->|-->|->>|-->>|<-|<--)\s*([A-Za-z0-9_.\-]+)\s*:\s*(.+)$"
+)
+_ENDPOINT_RE = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE)\s+(/[A-Za-z0-9_{}/.\-]+)")
+_RPC_RE = re.compile(r"\b([A-Z][A-Za-z0-9_]*\.[A-Z][A-Za-z0-9_]*)\b")
+_TOPIC_RE = re.compile(
+    r"(?:publish|emit|consume|kafka|topic)\s*[:(]?\s*`?([A-Za-z0-9_.\-]+)`?",
+    re.IGNORECASE,
+)
+_SQL_MUTATION_RE = re.compile(
+    r"\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+`?([A-Za-z_][A-Za-z0-9_]*)`?",
+    re.IGNORECASE,
+)
+_ALT_ERR_RE = re.compile(r"^\s*(?:alt|else|opt)\s+(.+)$", re.IGNORECASE)
+_ERR_CODE_RE = re.compile(r"\b(ES\d{1,3}|ERR_[A-Z0-9_]+|4\d\d|5\d\d)\b")
+_PAYLOAD_FIELD_RE = re.compile(r"\b([a-z][a-z0-9_]{2,40})\b")
+
+
+def parse_plantuml(path: Path, rel_path: str) -> tuple[list[SemanticNode], list[SemanticEdge]]:
+    """Extract behavioral nodes and edges from a PlantUML sequence diagram."""
+    nodes: list[SemanticNode] = []
+    edges: list[SemanticEdge] = []
+    seen_participants: set[str] = set()
+    in_error_branch = False
+    is_async_flow = False
+
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    for line_num, raw_line in enumerate(lines, start=1):
+        line = raw_line.strip()
+        if not line or line.startswith("'"):
+            continue
+
+        if p_match := _PARTICIPANT_RE.match(line):
+            name = p_match.group(1)
+            if name not in seen_participants:
+                seen_participants.add(name)
+                nodes.append(SemanticNode("Participant", name, rel_path, line_num))
+            continue
+
+        if alt_match := _ALT_ERR_RE.match(line):
+            cond = alt_match.group(1)
+            in_error_branch = any(
+                kw in cond.lower()
+                for kw in ("fail", "error", "timeout", "duplicate", "invalid", "4", "5", "es")
+            )
+            for code in _ERR_CODE_RE.findall(cond):
+                nodes.append(SemanticNode("ErrorCode", code, rel_path, line_num, {"branch": cond}))
+            continue
+
+        if line.lower() == "end":
+            in_error_branch = False
+            continue
+
+        if msg_match := _MSG_RE.match(line):
+            src, dst, label = msg_match.group(1), msg_match.group(2), msg_match.group(3)
+            for p in (src, dst):
+                if p not in seen_participants:
+                    seen_participants.add(p)
+                    nodes.append(SemanticNode("Participant", p, rel_path, line_num))
+
+            if ep_match := _ENDPOINT_RE.search(label):
+                ep_name = f"{ep_match.group(1).upper()} {ep_match.group(2)}"
+                fields = [
+                    f
+                    for f in _PAYLOAD_FIELD_RE.findall(label.split(ep_match.group(0), 1)[-1])
+                    if "_" in f
+                ]
+                nodes.append(
+                    SemanticNode(
+                        "Endpoint",
+                        ep_name,
+                        rel_path,
+                        line_num,
+                        {"referenced_fields": fields, "source": "sequence_call"},
+                    )
+                )
+                edges.append(SemanticEdge("CALLS", src, ep_name, rel_path, line_num))
+
+            if rpc_match := _RPC_RE.search(label):
+                rpc_name = rpc_match.group(1)
+                nodes.append(
+                    SemanticNode("RpcMethod", rpc_name, rel_path, line_num, {"source": "sequence_call"})
+                )
+                edges.append(SemanticEdge("CALLS", src, rpc_name, rel_path, line_num))
+
+            if topic_match := _TOPIC_RE.search(label):
+                topic = topic_match.group(1)
+                is_async_flow = True
+                nodes.append(SemanticNode("EventTopic", topic, rel_path, line_num))
+                edges.append(SemanticEdge("PUBLISHES", src, topic, rel_path, line_num))
+
+            if "webhook" in label.lower() or "callback" in label.lower():
+                is_async_flow = True
+
+            if sql_match := _SQL_MUTATION_RE.search(label):
+                tbl = sql_match.group(1).lower()
+                edges.append(
+                    SemanticEdge(
+                        "MUTATES_TABLE",
+                        src,
+                        tbl,
+                        rel_path,
+                        line_num,
+                        {"async_flow": is_async_flow, "has_idempotency": "idempotency" in label.lower()},
+                    )
+                )
+
+            if in_error_branch or "return" in label.lower() or "error" in label.lower():
+                for code in _ERR_CODE_RE.findall(label):
+                    nodes.append(SemanticNode("ErrorCode", code, rel_path, line_num, {"label": label}))
+                    edges.append(SemanticEdge("RETURNS_ERROR", src, code, rel_path, line_num))
+
+    return nodes, edges
