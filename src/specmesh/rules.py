@@ -11,6 +11,7 @@ DEFAULT_RULE_SEVERITIES: dict[str, Severity] = {
     "RULE-FSM-01": Severity.ERROR,
     "RULE-ERR-01": Severity.ERROR,
     "RULE-ASYNC-01": Severity.WARNING,
+    "RULE-ORPHAN-01": Severity.WARNING,
 }
 
 
@@ -18,18 +19,26 @@ def evaluate_rules(
     graph: SemanticArchitectureGraph,
     severity_overrides: dict[str, str] | None = None,
 ) -> list[CoherenceFinding]:
-    """Run all 5 deterministic cross-artifact coherence rules on ``graph``."""
+    """Run all deterministic cross-artifact coherence rules on ``graph``."""
     severities = dict(DEFAULT_RULE_SEVERITIES)
     for rule_id, sev_str in (severity_overrides or {}).items():
         severities[rule_id] = Severity(sev_str.lower())
 
     findings: list[CoherenceFinding] = []
-    findings.extend(_rule_seq_01(graph, severities["RULE-SEQ-01"]))
-    findings.extend(_rule_db_01(graph, severities["RULE-DB-01"]))
-    findings.extend(_rule_fsm_01(graph, severities["RULE-FSM-01"]))
-    findings.extend(_rule_err_01(graph, severities["RULE-ERR-01"]))
-    findings.extend(_rule_async_01(graph, severities["RULE-ASYNC-01"]))
+    if severities["RULE-SEQ-01"] != Severity.OFF:
+        findings.extend(_rule_seq_01(graph, severities["RULE-SEQ-01"]))
+    if severities["RULE-DB-01"] != Severity.OFF:
+        findings.extend(_rule_db_01(graph, severities["RULE-DB-01"]))
+    if severities["RULE-FSM-01"] != Severity.OFF:
+        findings.extend(_rule_fsm_01(graph, severities["RULE-FSM-01"]))
+    if severities["RULE-ERR-01"] != Severity.OFF:
+        findings.extend(_rule_err_01(graph, severities["RULE-ERR-01"]))
+    if severities["RULE-ASYNC-01"] != Severity.OFF:
+        findings.extend(_rule_async_01(graph, severities["RULE-ASYNC-01"]))
+    if severities["RULE-ORPHAN-01"] != Severity.OFF:
+        findings.extend(_rule_orphan_01(graph, severities["RULE-ORPHAN-01"]))
     return findings
+
 
 
 def _rule_seq_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[CoherenceFinding]:
@@ -110,6 +119,7 @@ def _rule_seq_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[C
     return findings
 
 
+
 def _rule_db_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[CoherenceFinding]:
     """Contract-to-DDL Type & Constraint Alignment."""
     findings: list[CoherenceFinding] = []
@@ -119,6 +129,7 @@ def _rule_db_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[Co
 
     if not columns_by_name:
         return findings
+
 
     for field in graph.nodes_by_type("ContractField"):
         fname = field.name.lower()
@@ -201,6 +212,7 @@ def _rule_db_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[Co
     return findings
 
 
+
 _TERMINAL_STATES = {
     "COMPLETED",
     "CANCELLED",
@@ -224,6 +236,7 @@ def _rule_fsm_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[C
     states = graph.nodes_by_type("State")
     if not states:
         return findings
+
 
     # 1. Check if SQL status column has ENUM/CHECK values
     db_status_enums: set[str] = set()
@@ -316,6 +329,7 @@ def _rule_fsm_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[C
     return findings
 
 
+
 def _rule_err_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[CoherenceFinding]:
     """Error Branch Symmetry between .puml and API/LLD matrices."""
     findings: list[CoherenceFinding] = []
@@ -325,6 +339,7 @@ def _rule_err_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[C
     if not puml_errors:
         return findings
 
+
     documented_errors = {
         n.name.upper()
         for n in graph.nodes_by_type("ErrorCode")
@@ -332,6 +347,7 @@ def _rule_err_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[C
     }
     if not documented_errors:
         return findings
+
 
     seen: set[tuple[str, str]] = set()
     for err in puml_errors:
@@ -361,6 +377,7 @@ def _rule_err_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[C
     return findings
 
 
+
 def _rule_async_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[CoherenceFinding]:
     """Async & Idempotency Guard."""
     findings: list[CoherenceFinding] = []
@@ -388,4 +405,38 @@ def _rule_async_01(graph: SemanticArchitectureGraph, severity: Severity) -> list
                 )
             )
 
+    return findings
+
+def _rule_orphan_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[CoherenceFinding]:
+    """Orphan / Unused Contract Detector: flags contract endpoints never called by any sequence flow."""
+    findings: list[CoherenceFinding] = []
+    seq_endpoints = {
+        n.name
+        for n in graph.nodes_by_type("Endpoint")
+        if n.metadata.get("source") == "sequence_call"
+    }
+    if not seq_endpoints:
+        return findings
+
+    seen: set[str] = set()
+    for ep in graph.nodes_by_type("Endpoint"):
+        if ep.metadata.get("source") not in ("openapi", "markdown_ifa"):
+            continue
+        if ep.name in seen or ep.name in seq_endpoints:
+            continue
+        seen.add(ep.name)
+        findings.append(
+            CoherenceFinding(
+                rule_id="RULE-ORPHAN-01",
+                severity=severity,
+                message=f"Contract endpoint '{ep.name}' ({ep.artifact_path}:L{ep.line}) is never called in any sequence diagram.",
+                artifact_path=ep.artifact_path,
+                line=ep.line,
+                refinement_role="PO",
+                refinement_question=(
+                    f"Endpoint `{ep.name}` is defined in `{ep.artifact_path}` (L{ep.line}) "
+                    "but never appears in any `.puml`/`.mmd` sequence flow. Is it deprecated or missing a flow diagram?"
+                ),
+            )
+        )
     return findings

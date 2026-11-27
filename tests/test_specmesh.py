@@ -66,7 +66,14 @@ def test_markdown_ifa_lld_puml_sql_catches_all_five_rules(tmp_path: Path) -> Non
     report = SpecMesh(tmp_path).check()
     assert not report.passed
     rule_ids = {f.rule_id for f in report.findings}
-    assert rule_ids == {"RULE-SEQ-01", "RULE-DB-01", "RULE-FSM-01", "RULE-ERR-01", "RULE-ASYNC-01"}
+    assert rule_ids == {
+        "RULE-SEQ-01",
+        "RULE-DB-01",
+        "RULE-FSM-01",
+        "RULE-ERR-01",
+        "RULE-ASYNC-01",
+        "RULE-ORPHAN-01",
+    }
 
 
 def test_openapi_protobuf_puml_sql_clean_pass_and_cli_outputs(tmp_path: Path) -> None:
@@ -275,3 +282,35 @@ def test_embedded_protobuf_sql_in_markdown_and_watch_mode(tmp_path: Path, capsys
 
     assert cli_main(["g", "--repo", str(tmp_path), "--format", "mermaid", "--out", str(mmd_out)]) == 0
     assert "flowchart LR" in mmd_out.read_text(encoding="utf-8")
+
+
+def test_mysql_dialect_orphan_rule_and_visual_fsm_html(tmp_path: Path) -> None:
+    (tmp_path / "flows").mkdir()
+    (tmp_path / "contracts").mkdir()
+    (tmp_path / "db").mkdir()
+
+    (tmp_path / "flows" / "order.puml").write_text(
+        "@startuml\nWeb -> OrderSvc : POST /v1/orders\n@enduml\n", encoding="utf-8"
+    )
+    (tmp_path / "contracts" / "ifa.md").write_text(
+        "## POST /v1/orders\n\n## DELETE /v1/orders/legacy\n", encoding="utf-8"
+    )
+    (tmp_path / "db" / "001.sql").write_text(
+        "ALTER TABLE customers ADD COLUMN billing_cycle VARCHAR(10) NULL DEFAULT NULL AFTER crm_email;\n",
+        encoding="utf-8",
+    )
+
+    report = SpecMesh(tmp_path).check()
+    assert report.passed  # RULE-ORPHAN-01 is WARNING
+    assert any(f.rule_id == "RULE-ORPHAN-01" and "DELETE /v1/orders/legacy" in f.message for f in report.findings)
+
+    # Can silence RULE-ORPHAN-01 via severity_overrides
+    from specmesh.engine import SpecMeshConfig
+
+    silent = SpecMesh(tmp_path, SpecMeshConfig(severity_overrides={"RULE-ORPHAN-01": "off"})).check()
+    assert not any(f.rule_id == "RULE-ORPHAN-01" for f in silent.findings)
+
+    html_out = tmp_path / ".specmesh" / "graph.html"
+    assert cli_main(["graph", "--repo", str(tmp_path), "--out", str(html_out)]) == 0
+    html = html_out.read_text(encoding="utf-8")
+    assert "Visual Topology" in html and "FSM View" in html

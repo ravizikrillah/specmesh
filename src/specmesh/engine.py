@@ -47,6 +47,7 @@ class SpecMeshConfig:
     )
     db: list[str] = field(default_factory=lambda: ["db/**/*.sql", "**/*.sql"])
     docs: list[str] = field(default_factory=lambda: ["docs/**/*.md"])
+    sql_dialect: str = "auto"
     severity_overrides: dict[str, str] = field(default_factory=dict)
 
     def to_yaml(self) -> str:
@@ -56,6 +57,7 @@ class SpecMeshConfig:
                 "contracts": self.contracts,
                 "db": self.db,
                 "docs": self.docs,
+                "sql_dialect": self.sql_dialect,
                 "severity_overrides": self.severity_overrides,
             },
             sort_keys=False,
@@ -72,6 +74,7 @@ class SpecMeshConfig:
             ),
             db=data.get("db", ["db/**/*.sql", "**/*.sql"]),
             docs=data.get("docs", ["docs/**/*.md"]),
+            sql_dialect=data.get("sql_dialect", "auto"),
             severity_overrides=data.get("severity_overrides", {}),
         )
 
@@ -123,13 +126,13 @@ class SpecMesh:
             if art.kind in (ArtifactKind.PLANTUML, ArtifactKind.MERMAID):
                 n, e = parse_plantuml(full_path, art.path)
             elif art.kind == ArtifactKind.MARKDOWN_SPEC:
-                n, e = parse_markdown_spec(full_path, art.path)
+                n, e = parse_markdown_spec(full_path, art.path, sql_dialect=self.config.sql_dialect)
             elif art.kind in (ArtifactKind.OPENAPI, ArtifactKind.ASYNCAPI):
                 n, e = parse_openapi_or_asyncapi(full_path, art.path)
             elif art.kind == ArtifactKind.PROTOBUF:
                 n, e = parse_protobuf(full_path, art.path)
             elif art.kind == ArtifactKind.SQL_DDL:
-                n, e = parse_sql_ddl(full_path, art.path)
+                n, e = parse_sql_ddl(full_path, art.path, dialect=self.config.sql_dialect)
             else:
                 continue
             graph.add(n, e)

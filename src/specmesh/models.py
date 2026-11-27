@@ -24,6 +24,7 @@ class Severity(str, Enum):
 
     ERROR = "error"
     WARNING = "warning"
+    OFF = "off"
 
 
 @dataclass(frozen=True)

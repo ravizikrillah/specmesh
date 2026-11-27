@@ -60,7 +60,7 @@ def _parse_bool_required(val: str, header_name: str) -> bool | None:
 
 
 def parse_markdown_spec(
-    path: Path, rel_path: str
+    path: Path, rel_path: str, sql_dialect: str = "auto"
 ) -> tuple[list[SemanticNode], list[SemanticEdge]]:
     """Extract Endpoint, RpcMethod, Column/Field, State, and ErrorCode nodes from .md."""
     nodes: list[SemanticNode] = []
@@ -103,12 +103,15 @@ def parse_markdown_spec(
             continue
 
         if stripped_fence.startswith("```sql"):
+            block_start = line_num
             i += 1
             buf_sql: list[str] = []
             while i < len(lines) and not lines[i].lstrip().startswith("```"):
                 buf_sql.append(lines[i])
                 i += 1
-            s_nodes, s_edges = parse_sql_text("\n".join(buf_sql), rel_path)
+            s_nodes, s_edges = parse_sql_text(
+                "\n".join(buf_sql), rel_path, dialect=sql_dialect, line_offset=block_start
+            )
             nodes.extend(s_nodes)
             edges.extend(s_edges)
             i += 1

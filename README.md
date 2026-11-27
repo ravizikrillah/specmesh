@@ -32,6 +32,7 @@
 | `RULE-FSM-01` | `ERROR` | LLD State Transition Matrix states align with DB constraints and have no dead-end or unreachable states. |
 | `RULE-ERR-01` | `ERROR` | `.puml` `alt`/`opt` error codes (`4xx`/`5xx`/`ESxx`) match API responses and LLD Error Matrix. |
 | `RULE-ASYNC-01` | `WARNING` | Async Kafka/webhook DB mutations include `idempotency_key` protection. |
+| `RULE-ORPHAN-01` | `WARNING` | Contract endpoints (`IFA.md`/OpenAPI) that are never called in any sequence diagram. |
 
 ## Installation
 
