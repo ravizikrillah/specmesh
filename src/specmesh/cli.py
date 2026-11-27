@@ -5,10 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 import time
+import webbrowser
 from pathlib import Path
 
 from specmesh.engine import SpecMesh, SpecMeshConfig
 from specmesh.outputs import format_questionnaire_markdown, format_sarif, format_terminal
+from specmesh.visualizer import render_graph_html, render_mermaid_flowchart
 
 
 def _ensure_gitignore(repo: Path) -> bool:
@@ -130,6 +132,32 @@ def _cmd_watch(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_graph(args: argparse.Namespace) -> int:
+    repo = Path(args.repo).resolve()
+    mesh = SpecMesh(repo)
+    _, graph = mesh.build_graph()
+    report = mesh.check(
+        scope_prefixes=getattr(args, "scope", None),
+        changed_only=getattr(args, "changed", False),
+    )
+
+    if args.format == "mermaid":
+        content = render_mermaid_flowchart(graph)
+        default_out = repo / ".specmesh" / "graph.mmd"
+    else:
+        content = render_graph_html(graph, report)
+        default_out = repo / ".specmesh" / "graph.html"
+
+    out_path = Path(args.out).resolve() if args.out else default_out
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(content, encoding="utf-8")
+    print(f"Wrote SpecMesh {args.format} graph to {out_path}")
+
+    if getattr(args, "open", False) and args.format == "html":
+        webbrowser.open(out_path.as_uri())
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="specmesh",
@@ -141,6 +169,7 @@ def build_parser() -> argparse.ArgumentParser:
         "-q", "--questionnaire", action="store_true", help="Shortcut for 'specmesh questionnaire'"
     )
     parser.add_argument("-w", "--watch", action="store_true", help="Shortcut for 'specmesh watch'")
+    parser.add_argument("-g", "--graph", action="store_true", help="Shortcut for 'specmesh graph'")
     parser.add_argument("--repo", default=".", help="Repository root for shortcut flags")
     sub = parser.add_subparsers(dest="subcommand", required=False)
 
@@ -179,6 +208,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_w.add_argument("--max-iterations", type=int, default=None, help=argparse.SUPPRESS)
     p_w.set_defaults(func=_cmd_watch)
 
+    p_g = sub.add_parser("graph", aliases=["g"], help="Export interactive HTML or Mermaid architecture graph")
+    p_g.add_argument("--repo", default=".")
+    p_g.add_argument("--format", choices=["html", "mermaid"], default="html")
+    p_g.add_argument("--out", default=None, help="Output file path (default: .specmesh/graph.html)")
+    p_g.add_argument("--scope", action="append", default=None)
+    p_g.add_argument("--changed", action="store_true")
+    p_g.add_argument("--open", action="store_true", help="Open generated HTML graph in browser")
+    p_g.set_defaults(func=_cmd_graph)
+
     return parser
 
 
@@ -203,6 +241,13 @@ def main(argv: list[str] | None = None) -> int:
         args.interval = 1.0
         args.max_iterations = None
         return _cmd_watch(args)
+    if args.graph:
+        args.format = "html"
+        args.out = None
+        args.scope = None
+        args.changed = False
+        args.open = False
+        return _cmd_graph(args)
     parser.print_help()
     return 0
 

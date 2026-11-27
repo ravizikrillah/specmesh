@@ -65,6 +65,7 @@ specmesh init          # creates specmesh.yaml & adds .specmesh/ to .gitignore (
 specmesh check         # runs full cross-artifact check (alias: -c / c)
 specmesh questionnaire # generates stakeholder Refinement Gap Questionnaire (alias: -q / q)
 specmesh watch         # watches files and re-runs check on save (alias: -w / w)
+specmesh graph --open  # exports interactive HTML architecture & drift graph (alias: -g / g)
 ```
 
 Filter to a specific sprint/feature folder or only git-changed files, and export SARIF + JSON:

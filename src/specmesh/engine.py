@@ -113,12 +113,8 @@ class SpecMesh:
         _collect(self.config.docs, ArtifactKind.MARKDOWN_SPEC)
         return artifacts
 
-    def check(
-        self,
-        scope_prefixes: list[str] | None = None,
-        changed_only: bool = False,
-    ) -> CheckReport:
-        """Parse all discovered artifacts, build the graph, and run deterministic rules."""
+    def build_graph(self) -> tuple[list[SourceArtifact], SemanticArchitectureGraph]:
+        """Discover and parse all artifacts into a SemanticArchitectureGraph."""
         artifacts = self.discover_artifacts()
         graph = SemanticArchitectureGraph()
 
@@ -137,6 +133,15 @@ class SpecMesh:
             else:
                 continue
             graph.add(n, e)
+        return artifacts, graph
+
+    def check(
+        self,
+        scope_prefixes: list[str] | None = None,
+        changed_only: bool = False,
+    ) -> CheckReport:
+        """Parse all discovered artifacts, build the graph, and run deterministic rules."""
+        artifacts, graph = self.build_graph()
 
         findings = evaluate_rules(graph, self.config.severity_overrides)
 

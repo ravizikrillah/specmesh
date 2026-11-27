@@ -265,3 +265,13 @@ def test_embedded_protobuf_sql_in_markdown_and_watch_mode(tmp_path: Path, capsys
     # Verify watch mode runs cleanly with max_iterations=1
     assert cli_main(["watch", "--repo", str(tmp_path), "--interval", "0.01", "--max-iterations", "1"]) == 0
     assert "SpecMesh scanned" in capsys.readouterr().out
+
+    # Verify graph export (HTML & Mermaid)
+    html_out = tmp_path / ".specmesh" / "graph.html"
+    mmd_out = tmp_path / ".specmesh" / "graph.mmd"
+    assert cli_main(["graph", "--repo", str(tmp_path), "--out", str(html_out)]) == 0
+    assert "SpecMesh" in html_out.read_text(encoding="utf-8")
+    assert "AuthService.VerifyOtp" in html_out.read_text(encoding="utf-8")
+
+    assert cli_main(["g", "--repo", str(tmp_path), "--format", "mermaid", "--out", str(mmd_out)]) == 0
+    assert "flowchart LR" in mmd_out.read_text(encoding="utf-8")
