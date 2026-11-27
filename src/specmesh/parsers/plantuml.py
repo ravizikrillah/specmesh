@@ -30,9 +30,49 @@ _ERR_CODE_RE = re.compile(r"\b(ES\d{1,3}|ERR_[A-Z0-9_]+|4\d\d|5\d\d)\b")
 _PAYLOAD_FIELD_RE = re.compile(r"\b([a-z][a-z0-9_]{2,40})\b")
 
 
+_STATE_TRANSITION_RE = re.compile(
+    r"^\s*(\[\*\]|[A-Za-z0-9_]+)\s*-->\s*(\[\*\]|[A-Za-z0-9_]+)(?:\s*:\s*(.+))?$"
+)
+
+
+def parse_state_diagram_lines(
+    lines: list[str], rel_path: str, start_line: int = 1
+) -> tuple[list[SemanticNode], list[SemanticEdge]]:
+    """Extract State nodes and TRANSITIONS_TO edges from Mermaid stateDiagram or PlantUML state diagrams."""
+    nodes: list[SemanticNode] = []
+    edges: list[SemanticEdge] = []
+
+    for line_num, raw_line in enumerate(lines, start=start_line):
+        line = raw_line.strip()
+        if not line or line.startswith(("'", "%%")):
+            continue
+        m = _STATE_TRANSITION_RE.match(line)
+        if not m:
+            continue
+        src_raw, dst_raw = m.group(1), m.group(2)
+        if src_raw == "[*]" and dst_raw != "[*]":
+            nodes.append(
+                SemanticNode("State", dst_raw.upper(), rel_path, line_num, {"initial": True})
+            )
+        elif dst_raw == "[*]" and src_raw != "[*]":
+            nodes.append(
+                SemanticNode("State", src_raw.upper(), rel_path, line_num, {"terminal": True})
+            )
+        elif src_raw != "[*]" and dst_raw != "[*]":
+            src = src_raw.upper()
+            dst = dst_raw.upper()
+            nodes.append(SemanticNode("State", src, rel_path, line_num))
+            nodes.append(SemanticNode("State", dst, rel_path, line_num))
+            edges.append(SemanticEdge("TRANSITIONS_TO", src, dst, rel_path, line_num))
+
+    return nodes, edges
+
+
 def parse_plantuml(path: Path, rel_path: str) -> tuple[list[SemanticNode], list[SemanticEdge]]:
-    """Extract behavioral nodes and edges from a PlantUML or Mermaid sequence diagram."""
+    """Extract behavioral nodes and edges from a PlantUML or Mermaid diagram."""
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    if any("statediagram" in ln.lower() for ln in lines[:10]):
+        return parse_state_diagram_lines(lines, rel_path, start_line=1)
     return parse_sequence_lines(lines, rel_path, start_line=1)
 
 

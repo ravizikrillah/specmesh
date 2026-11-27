@@ -314,3 +314,23 @@ def test_mysql_dialect_orphan_rule_and_visual_fsm_html(tmp_path: Path) -> None:
     assert cli_main(["graph", "--repo", str(tmp_path), "--out", str(html_out)]) == 0
     html = html_out.read_text(encoding="utf-8")
     assert "Visual Topology" in html and "FSM View" in html
+
+
+def test_mermaid_statediagram_v2_populates_fsm_graph(tmp_path: Path) -> None:
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "lifecycle.md").write_text(
+        "```mermaid\n"
+        "stateDiagram-v2\n"
+        "  [*] --> NEW\n"
+        "  NEW --> PAID : pay\n"
+        "  PAID --> COMPLETED : done\n"
+        "  COMPLETED --> [*]\n"
+        "```\n",
+        encoding="utf-8",
+    )
+    report = SpecMesh(tmp_path).check()
+    assert report.passed
+    html_out = tmp_path / ".specmesh" / "graph.html"
+    assert cli_main(["graph", "--repo", str(tmp_path), "--out", str(html_out)]) == 0
+    html = html_out.read_text(encoding="utf-8")
+    assert '"TRANSITIONS_TO"' in html and '"COMPLETED"' in html

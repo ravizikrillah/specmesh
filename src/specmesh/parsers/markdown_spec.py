@@ -8,7 +8,7 @@ from pathlib import Path
 
 from specmesh.models import SemanticEdge, SemanticNode
 from specmesh.parsers.contracts import parse_protobuf_lines
-from specmesh.parsers.plantuml import parse_sequence_lines
+from specmesh.parsers.plantuml import parse_sequence_lines, parse_state_diagram_lines
 from specmesh.parsers.sql_ddl import parse_sql_text
 
 _ENDPOINT_HDR_RE = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE)\s+(/[A-Za-z0-9_{}/.\-]+)")
@@ -128,6 +128,10 @@ def parse_markdown_spec(
                 m_nodes, m_edges = parse_sequence_lines(buf_mmd, rel_path, start_line=block_start + 1)
                 nodes.extend(m_nodes)
                 edges.extend(m_edges)
+            elif any("statediagram" in b.lower() for b in buf_mmd):
+                s_nodes, s_edges = parse_state_diagram_lines(buf_mmd, rel_path, start_line=block_start + 1)
+                nodes.extend(s_nodes)
+                edges.extend(s_edges)
             i += 1
             continue
 
