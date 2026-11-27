@@ -365,3 +365,78 @@ def test_contract_to_contract_drift_and_pii_security_rule(tmp_path: Path) -> Non
     rule_ids = {f.rule_id for f in report.findings}
     assert "RULE-CONTRACT-01" in rule_ids
     assert "RULE-SEC-01" in rule_ids
+
+
+def test_bugfixes_pii_word_boundary_nested_proto_nested_alt_and_cli_scope(tmp_path: Path) -> None:
+    (tmp_path / "flows").mkdir()
+    (tmp_path / "contracts").mkdir()
+    (tmp_path / "docs").mkdir()
+
+    # 1. /v1/shipping contains "pin" as substring -> MUST NOT trigger RULE-SEC-01
+    # 2. Nested opt inside alt failure -> outer failure branch must still catch ES77
+    (tmp_path / "flows" / "ship.puml").write_text(
+        "@startuml\n"
+        "Web -> ShipSvc : GET /v1/shipping/rates\n"
+        "alt failure\n"
+        "  opt log\n"
+        "    ShipSvc -> Log : write\n"
+        "  end\n"
+        "  ShipSvc --> Web : ES77\n"
+        "end\n"
+        "@enduml\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "contracts" / "ship.md").write_text(
+        "## GET /v1/shipping/rates\n\n"
+        "| Parameter | Type | Mandatory |\n"
+        "| :--- | :--- | :--- |\n"
+        "| weight | string | Yes |\n",
+        encoding="utf-8",
+    )
+    # Nested message inside Outer should not clear Outer's message context
+    (tmp_path / "contracts" / "ship.proto").write_text(
+        "syntax = \"proto3\";\n"
+        "message Outer {\n"
+        "  message Inner {\n"
+        "    string inner_id = 1;\n"
+        "  }\n"
+        "  int32 weight = 2;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "docs" / "lld.md").write_text(
+        "## Error Matrix\n| Error Code | HTTP |\n| :--- | :--- |\n| ES01 | 400 |\n",
+        encoding="utf-8",
+    )
+
+    report = SpecMesh(tmp_path).check()
+    rule_ids = {f.rule_id for f in report.findings}
+    assert "RULE-SEC-01" not in rule_ids  # "pin" in "shipping" must not false-trigger
+    assert "RULE-ERR-01" in rule_ids      # ES77 after nested opt..end must still be caught
+    assert "RULE-CONTRACT-01" in rule_ids # weight string vs int32 after nested Inner{}
+
+    # Top-level -c with --scope works
+    assert cli_main(["-c", "--repo", str(tmp_path), "--scope", "docs/"]) == 0
+
+
+def test_embedded_plantuml_block_inside_markdown(tmp_path: Path) -> None:
+    (tmp_path / "contracts").mkdir()
+    (tmp_path / "docs").mkdir()
+
+    (tmp_path / "contracts" / "ifa.md").write_text("## POST /v1/orders\n", encoding="utf-8")
+    (tmp_path / "docs" / "fsd.md").write_text(
+        "# Feature Spec\n\n"
+        "```plantuml\n"
+        "@startuml\n"
+        "Web -> OrderSvc : POST /v1/missing-from-embedded-puml\n"
+        "@enduml\n"
+        "```\n",
+        encoding="utf-8",
+    )
+
+    report = SpecMesh(tmp_path).check()
+    assert not report.passed
+    assert any(
+        f.rule_id == "RULE-SEQ-01" and "POST /v1/missing-from-embedded-puml" in f.message
+        for f in report.findings
+    )

@@ -83,7 +83,7 @@ def parse_sequence_lines(
     nodes: list[SemanticNode] = []
     edges: list[SemanticEdge] = []
     seen_participants: set[str] = set()
-    in_error_branch = False
+    branch_stack: list[bool] = []
     is_async_flow = False
 
     for line_num, raw_line in enumerate(lines, start=start_line):
@@ -100,10 +100,11 @@ def parse_sequence_lines(
 
         if alt_match := _ALT_ERR_RE.match(line):
             cond = alt_match.group(1)
-            in_error_branch = any(
+            is_err_branch = any(
                 kw in cond.lower()
                 for kw in ("fail", "error", "timeout", "duplicate", "invalid", "4", "5", "es")
             )
+            branch_stack.append(is_err_branch)
             for code in _ERR_CODE_RE.findall(cond):
                 nodes.append(
                     SemanticNode(
@@ -116,8 +117,13 @@ def parse_sequence_lines(
                 )
             continue
 
-        if line.lower() == "end":
-            in_error_branch = False
+        if re.match(r"^(?:loop|group|par|critical|break)\b", line, re.IGNORECASE):
+            branch_stack.append(False)
+            continue
+
+        if line.lower() in ("end", "end alt", "end opt"):
+            if branch_stack:
+                branch_stack.pop()
             continue
 
         if msg_match := _MSG_RE.match(line):
@@ -182,7 +188,7 @@ def parse_sequence_lines(
                     )
                 )
 
-            if in_error_branch or "return" in label.lower() or "error" in label.lower():
+            if any(branch_stack) or "return" in label.lower() or "error" in label.lower():
                 for code in _ERR_CODE_RE.findall(label):
                     nodes.append(
                         SemanticNode(

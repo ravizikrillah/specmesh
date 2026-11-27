@@ -122,9 +122,7 @@ def parse_protobuf_lines(
     """Extract RpcMethod and EnumValue nodes from Protobuf definition lines."""
     nodes: list[SemanticNode] = []
     edges: list[SemanticEdge] = []
-    current_service: str | None = None
-    current_enum: str | None = None
-    current_message: str | None = None
+    block_stack: list[tuple[str, str]] = []
 
     for line_num, raw_line in enumerate(lines, start=start_line):
         line = raw_line.split("//", 1)[0].strip()
@@ -132,26 +130,29 @@ def parse_protobuf_lines(
             continue
 
         if svc_m := _PROTO_SERVICE_RE.match(line):
-            current_service = svc_m.group(1)
+            block_stack.append(("service", svc_m.group(1)))
             continue
         if msg_m := _PROTO_MSG_RE.match(line):
-            current_message = msg_m.group(1)
+            block_stack.append(("message", msg_m.group(1)))
             continue
         if enum_m := _PROTO_ENUM_RE.match(line):
-            current_enum = enum_m.group(1)
+            block_stack.append(("enum", enum_m.group(1)))
+            continue
+        if line.endswith("{"):
+            block_stack.append(("other", ""))
             continue
         if line == "}":
-            current_service = None
-            current_enum = None
-            current_message = None
+            if block_stack:
+                block_stack.pop()
             continue
 
-        if current_service and (rpc_m := _PROTO_RPC_RE.match(line)):
-            rpc_name = f"{current_service}.{rpc_m.group(1)}"
+        top_kind, top_name = block_stack[-1] if block_stack else ("", "")
+        if top_kind == "service" and (rpc_m := _PROTO_RPC_RE.match(line)):
+            rpc_name = f"{top_name}.{rpc_m.group(1)}"
             nodes.append(
                 SemanticNode("RpcMethod", rpc_name, rel_path, line_num, {"source": "protobuf"})
             )
-        elif current_message and (fld_m := _PROTO_FIELD_RE.match(line)):
+        elif top_kind == "message" and (fld_m := _PROTO_FIELD_RE.match(line)):
             nodes.append(
                 SemanticNode(
                     "ContractField",
@@ -159,13 +160,13 @@ def parse_protobuf_lines(
                     rel_path,
                     line_num,
                     {
-                        "owner": current_message,
+                        "owner": top_name,
                         "type": fld_m.group(1),
                         "source": "protobuf",
                     },
                 )
             )
-        elif current_enum and (val_m := _PROTO_ENUM_VAL_RE.match(line)):
+        elif top_kind == "enum" and (val_m := _PROTO_ENUM_VAL_RE.match(line)):
             val = val_m.group(1)
             if not val.endswith("_UNSPECIFIED"):
                 nodes.append(
@@ -174,7 +175,7 @@ def parse_protobuf_lines(
                         val,
                         rel_path,
                         line_num,
-                        {"enum_name": current_enum, "source": "protobuf"},
+                        {"enum_name": top_name, "source": "protobuf"},
                     )
                 )
 

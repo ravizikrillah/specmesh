@@ -188,6 +188,7 @@ def render_graph_html(graph: SemanticArchitectureGraph, report: CheckReport) -> 
 </main>
 <script>
 const DATA = {payload_json};
+const escHtml = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const s = DATA.summary;
 document.getElementById('stats').innerHTML = `
   <span class="pill">Artifacts: ${{s.artifacts_scanned}}</span>
@@ -283,7 +284,7 @@ function renderInteractiveSvg(svgEl, nodes, edges, colorFn) {{
     const edgeHtml = edges.map(e => {{
       const p1 = pos[e.source], p2 = pos[e.target];
       if (!p1 || !p2) return '';
-      return `<line x1="${{p1.x}}" y1="${{p1.y}}" x2="${{p2.x}}" y2="${{p2.y}}" stroke="#334155" stroke-width="1.4" marker-end="url(#arrow-${{svgEl.id}})"><title>${{e.source}} --[${{e.type}}]--> ${{e.target}}</title></line>`;
+      return `<line x1="${{p1.x}}" y1="${{p1.y}}" x2="${{p2.x}}" y2="${{p2.y}}" stroke="#334155" stroke-width="1.4" marker-end="url(#arrow-${{svgEl.id}})"><title>${{escHtml(e.source)}} --[${{escHtml(e.type)}}]--> ${{escHtml(e.target)}}</title></line>`;
     }}).join('');
 
     const nodeHtml = nodes.map(n => {{
@@ -292,11 +293,11 @@ function renderInteractiveSvg(svgEl, nodes, edges, colorFn) {{
       const label = n.name.length > 22 ? n.name.slice(0, 20) + '…' : n.name;
       const sel = selectedId === n.id ? 'stroke-width="3"' : 'stroke-width="1.8"';
       return `
-        <g class="svg-node" data-id="${{n.id}}" data-name="${{n.name}}" transform="translate(${{p.x}},${{p.y}})" style="cursor:pointer">
+        <g class="svg-node" data-id="${{escHtml(n.id)}}" data-name="${{escHtml(n.name)}}" transform="translate(${{p.x}},${{p.y}})" style="cursor:pointer">
           <rect x="-78" y="-20" width="156" height="40" rx="8" fill="#111827" stroke="${{stroke}}" ${{sel}} />
-          <text x="0" y="-4" text-anchor="middle" fill="#9ca3af" font-size="9">${{n.type}}</text>
-          <text x="0" y="11" text-anchor="middle" fill="#e5e7eb" font-size="11" font-weight="600">${{label}}</text>
-          <title>${{n.type}}: ${{n.name}}</title>
+          <text x="0" y="-4" text-anchor="middle" fill="#9ca3af" font-size="9">${{escHtml(n.type)}}</text>
+          <text x="0" y="11" text-anchor="middle" fill="#e5e7eb" font-size="11" font-weight="600">${{escHtml(label)}}</text>
+          <title>${{escHtml(n.type)}}: ${{escHtml(n.name)}}</title>
         </g>
       `;
     }}).join('');

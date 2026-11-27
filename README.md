@@ -3,7 +3,7 @@
 **Deterministic Cross-Artifact Semantic Coherence & Pre-Refinement Gate for System Analysts.**
 
 `SpecMesh` verifies structural consistency across heterogeneous System Analyst (SA) artifacts **before development starts**—catching hidden cross-artifact drift across:
-- **PlantUML & Mermaid Sequence Diagrams** (`.puml`, `.mmd`, `.mermaid`, and ` ```mermaid ` blocks inside `.md`)
+- **PlantUML & Mermaid Sequence Diagrams** (`.puml`, `.mmd`, `.mermaid`, and ` ```plantuml ` / ` ```mermaid ` blocks inside `.md`)
 - **Markdown IFA / LLD Contracts** (`.md` tables, state/error matrices, JSON, `protobuf`, and `sql` blocks — ideal when OpenAPI isn't used)
 - **OpenAPI / AsyncAPI / Protobuf** (`.yaml`, `.yml`, `.json`, `.proto`)
 - **SQL DDL** (`.sql` `CREATE TABLE` & `ALTER TABLE` parsed via `sqlglot`)

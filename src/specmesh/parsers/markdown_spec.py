@@ -87,8 +87,21 @@ def parse_markdown_spec(
                 SemanticNode("RpcMethod", rpc_name, rel_path, line_num, {"source": "markdown_ifa"})
             )
 
-        # 2. Fenced code blocks (json, mermaid, protobuf, sql)
+        # 2. Fenced code blocks (json, mermaid, plantuml/puml, protobuf, sql)
         stripped_fence = line.lstrip()
+        if stripped_fence.startswith(("```plantuml", "```puml")):
+            block_start = line_num
+            i += 1
+            buf_puml: list[str] = []
+            while i < len(lines) and not lines[i].lstrip().startswith("```"):
+                buf_puml.append(lines[i])
+                i += 1
+            p_nodes, p_edges = parse_sequence_lines(buf_puml, rel_path, start_line=block_start + 1)
+            nodes.extend(p_nodes)
+            edges.extend(p_edges)
+            i += 1
+            continue
+
         if stripped_fence.startswith(("```protobuf", "```proto")):
             block_start = line_num
             i += 1

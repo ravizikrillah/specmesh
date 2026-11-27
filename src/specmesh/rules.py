@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from specmesh.graph import SemanticArchitectureGraph
 from specmesh.models import CoherenceFinding, Severity
 
@@ -555,8 +557,9 @@ def _rule_sec_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[C
         if not ep.name.startswith("GET "):
             continue
         lower_ep = ep.name.lower()
+        ref_fields = {f.lower() for f in (ep.metadata.get("referenced_fields") or [])}
         for pii in sorted(_PII_SENSITIVE_NAMES):
-            if pii in lower_ep or pii in (ep.metadata.get("referenced_fields") or []):
+            if pii in ref_fields or re.search(rf"(?<![a-z0-9]){re.escape(pii)}(?![a-z0-9])", lower_ep):
                 key = (pii, ep.artifact_path, ep.line)
                 if key in seen:
                     continue

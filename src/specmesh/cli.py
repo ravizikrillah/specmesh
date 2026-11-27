@@ -171,6 +171,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-w", "--watch", action="store_true", help="Shortcut for 'specmesh watch'")
     parser.add_argument("-g", "--graph", action="store_true", help="Shortcut for 'specmesh graph'")
     parser.add_argument("--repo", default=".", help="Repository root for shortcut flags")
+    parser.add_argument("--scope", action="append", default=None, help="Filter to path prefix(es)")
+    parser.add_argument("--changed", action="store_true", help="Filter to git-changed files")
     sub = parser.add_subparsers(dest="subcommand", required=False)
 
     p_init = sub.add_parser("init", aliases=["i"], help="Create default specmesh.yaml")
@@ -244,8 +246,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.graph:
         args.format = "html"
         args.out = None
-        args.scope = None
-        args.changed = False
         args.open = False
         return _cmd_graph(args)
     parser.print_help()
