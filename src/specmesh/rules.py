@@ -280,8 +280,14 @@ def _rule_fsm_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[C
         outgoing: dict[str, set[str]] = {}
         incoming: dict[str, set[str]] = {}
         state_loc: dict[str, tuple[str, int]] = {}
+        explicit_initial: set[str] = set()
+        explicit_terminal: set[str] = set()
         for st in states:
             state_loc.setdefault(st.name, (st.artifact_path, st.line))
+            if st.metadata.get("initial"):
+                explicit_initial.add(st.name)
+            if st.metadata.get("terminal"):
+                explicit_terminal.add(st.name)
         for edge in transitions:
             outgoing.setdefault(edge.source_name, set()).add(edge.target_name)
             incoming.setdefault(edge.target_name, set()).add(edge.source_name)
@@ -289,7 +295,11 @@ def _rule_fsm_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[C
         all_state_names = set(state_loc.keys()) | set(outgoing.keys()) | set(incoming.keys())
         for s_name in sorted(all_state_names):
             art_path, line_num = state_loc.get(s_name, (transitions[0].artifact_path, transitions[0].line))
-            if s_name not in _TERMINAL_STATES and not outgoing.get(s_name):
+            if (
+                s_name not in _TERMINAL_STATES
+                and s_name not in explicit_terminal
+                and not outgoing.get(s_name)
+            ):
                 findings.append(
                     CoherenceFinding(
                         rule_id="RULE-FSM-01",
@@ -307,7 +317,11 @@ def _rule_fsm_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[C
                         ),
                     )
                 )
-            if s_name not in _INITIAL_STATES and not incoming.get(s_name):
+            if (
+                s_name not in _INITIAL_STATES
+                and s_name not in explicit_initial
+                and not incoming.get(s_name)
+            ):
                 findings.append(
                     CoherenceFinding(
                         rule_id="RULE-FSM-01",
