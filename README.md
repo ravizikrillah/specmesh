@@ -4,7 +4,7 @@
 
 `SpecMesh` verifies structural consistency across heterogeneous System Analyst (SA) artifacts **before development starts**—catching hidden cross-artifact drift across:
 - **PlantUML & Mermaid Sequence Diagrams** (`.puml`, `.mmd`, `.mermaid`, and ` ```mermaid ` blocks inside `.md`)
-- **Markdown IFA / LLD Contracts** (`.md` tables, state/error matrices, JSON blocks — ideal when OpenAPI isn't used)
+- **Markdown IFA / LLD Contracts** (`.md` tables, state/error matrices, JSON, `protobuf`, and `sql` blocks — ideal when OpenAPI isn't used)
 - **OpenAPI / AsyncAPI / Protobuf** (`.yaml`, `.yml`, `.json`, `.proto`)
 - **SQL DDL** (`.sql` `CREATE TABLE` & `ALTER TABLE` parsed via `sqlglot`)
 
@@ -64,6 +64,7 @@ uv run pytest -v
 specmesh init          # creates specmesh.yaml & adds .specmesh/ to .gitignore (alias: -i / i)
 specmesh check         # runs full cross-artifact check (alias: -c / c)
 specmesh questionnaire # generates stakeholder Refinement Gap Questionnaire (alias: -q / q)
+specmesh watch         # watches files and re-runs check on save (alias: -w / w)
 ```
 
 Filter to a specific sprint/feature folder or only git-changed files, and export SARIF + JSON:

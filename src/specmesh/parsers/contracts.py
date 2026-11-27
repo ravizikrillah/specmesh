@@ -108,14 +108,20 @@ def _extract_json_schema_fields(
 
 def parse_protobuf(path: Path, rel_path: str) -> tuple[list[SemanticNode], list[SemanticEdge]]:
     """Extract RpcMethod and EnumValue nodes from a .proto file."""
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    return parse_protobuf_lines(lines, rel_path, start_line=1)
+
+
+def parse_protobuf_lines(
+    lines: list[str], rel_path: str, start_line: int = 1
+) -> tuple[list[SemanticNode], list[SemanticEdge]]:
+    """Extract RpcMethod and EnumValue nodes from Protobuf definition lines."""
     nodes: list[SemanticNode] = []
     edges: list[SemanticEdge] = []
     current_service: str | None = None
     current_enum: str | None = None
 
-    for line_num, raw_line in enumerate(
-        path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1
-    ):
+    for line_num, raw_line in enumerate(lines, start=start_line):
         line = raw_line.split("//", 1)[0].strip()
         if not line:
             continue

@@ -7,7 +7,9 @@ import re
 from pathlib import Path
 
 from specmesh.models import SemanticEdge, SemanticNode
+from specmesh.parsers.contracts import parse_protobuf_lines
 from specmesh.parsers.plantuml import parse_sequence_lines
+from specmesh.parsers.sql_ddl import parse_sql_text
 
 _ENDPOINT_HDR_RE = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE)\s+(/[A-Za-z0-9_{}/.\-]+)")
 _RPC_HDR_RE = re.compile(r"`?([A-Z][A-Za-z0-9_]*\.[A-Z][A-Za-z0-9_]*)`?")
@@ -85,8 +87,34 @@ def parse_markdown_spec(
                 SemanticNode("RpcMethod", rpc_name, rel_path, line_num, {"source": "markdown_ifa"})
             )
 
-        # 2. Fenced code blocks (json or mermaid sequenceDiagram)
-        if line.lstrip().startswith("```mermaid"):
+        # 2. Fenced code blocks (json, mermaid, protobuf, sql)
+        stripped_fence = line.lstrip()
+        if stripped_fence.startswith(("```protobuf", "```proto")):
+            block_start = line_num
+            i += 1
+            buf_proto: list[str] = []
+            while i < len(lines) and not lines[i].lstrip().startswith("```"):
+                buf_proto.append(lines[i])
+                i += 1
+            p_nodes, p_edges = parse_protobuf_lines(buf_proto, rel_path, start_line=block_start + 1)
+            nodes.extend(p_nodes)
+            edges.extend(p_edges)
+            i += 1
+            continue
+
+        if stripped_fence.startswith("```sql"):
+            i += 1
+            buf_sql: list[str] = []
+            while i < len(lines) and not lines[i].lstrip().startswith("```"):
+                buf_sql.append(lines[i])
+                i += 1
+            s_nodes, s_edges = parse_sql_text("\n".join(buf_sql), rel_path)
+            nodes.extend(s_nodes)
+            edges.extend(s_edges)
+            i += 1
+            continue
+
+        if stripped_fence.startswith("```mermaid"):
             block_start = line_num
             i += 1
             buf_mmd: list[str] = []

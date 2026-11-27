@@ -230,3 +230,38 @@ def test_alter_table_fsm_dead_end_and_scope_filter(tmp_path: Path) -> None:
     scoped = SpecMesh(tmp_path).check(scope_prefixes=["docs/"])
     assert all(f.artifact_path.startswith("docs/") or f.related_artifact.startswith("docs/") for f in scoped.findings)
     assert any(f.rule_id == "RULE-FSM-01" for f in scoped.findings)
+
+
+def test_embedded_protobuf_sql_in_markdown_and_watch_mode(tmp_path: Path, capsys) -> None:
+    (tmp_path / "flows").mkdir()
+    (tmp_path / "contracts").mkdir()
+
+    (tmp_path / "flows" / "auth.puml").write_text(
+        "@startuml\nApiGw -> AuthService : AuthService.VerifyOtp\n@enduml\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "contracts" / "auth-ifa.md").write_text(
+        "# Auth IFA\n\n"
+        "```protobuf\n"
+        "service AuthService {\n"
+        "  rpc VerifyOtp (OtpReq) returns (OtpResp);\n"
+        "}\n"
+        "```\n\n"
+        "| Parameter | Type | Mandatory | MaxLength |\n"
+        "| :--- | :--- | :--- | :--- |\n"
+        "| otp_code | string | No | 10 |\n\n"
+        "```sql\n"
+        "CREATE TABLE otp_logs (otp_code VARCHAR(6) NOT NULL);\n"
+        "```\n",
+        encoding="utf-8",
+    )
+
+    report = SpecMesh(tmp_path).check()
+    assert not report.passed
+    assert any("maxLength (10) exceeds DB column length (6)" in f.message for f in report.findings)
+    # Verify AuthService.VerifyOtp from embedded protobuf block satisfied RULE-SEQ-01
+    assert not any(f.rule_id == "RULE-SEQ-01" for f in report.findings)
+
+    # Verify watch mode runs cleanly with max_iterations=1
+    assert cli_main(["watch", "--repo", str(tmp_path), "--interval", "0.01", "--max-iterations", "1"]) == 0
+    assert "SpecMesh scanned" in capsys.readouterr().out

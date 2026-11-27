@@ -13,9 +13,14 @@ from specmesh.models import SemanticEdge, SemanticNode
 
 def parse_sql_ddl(path: Path, rel_path: str) -> tuple[list[SemanticNode], list[SemanticEdge]]:
     """Extract Table and Column nodes (types, NOT NULL, length, ENUM/CHECK) using sqlglot."""
+    sql_text = path.read_text(encoding="utf-8", errors="replace")
+    return parse_sql_text(sql_text, rel_path)
+
+
+def parse_sql_text(sql_text: str, rel_path: str) -> tuple[list[SemanticNode], list[SemanticEdge]]:
+    """Extract Table and Column nodes from raw SQL DDL text using sqlglot."""
     nodes: list[SemanticNode] = []
     edges: list[SemanticEdge] = []
-    sql_text = path.read_text(encoding="utf-8", errors="replace")
 
     try:
         statements = sqlglot.parse(sql_text)

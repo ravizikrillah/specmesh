@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
 from pathlib import Path
 
 from specmesh.engine import SpecMesh, SpecMeshConfig
@@ -89,6 +90,46 @@ def _cmd_questionnaire(args: argparse.Namespace) -> int:
     return 0
 
 
+def _snapshot_mtimes(mesh: SpecMesh) -> dict[Path, int]:
+    snap: dict[Path, int] = {}
+    cfg = mesh.repo_root / "specmesh.yaml"
+    if cfg.exists():
+        snap[cfg] = cfg.stat().st_mtime_ns
+    for art in mesh.discover_artifacts():
+        p = mesh.repo_root / art.path
+        if p.exists():
+            snap[p] = p.stat().st_mtime_ns
+    return snap
+
+
+def _cmd_watch(args: argparse.Namespace) -> int:
+    repo = Path(args.repo).resolve()
+    mesh = SpecMesh(repo)
+    last_snap: dict[Path, int] | None = None
+    iterations = 0
+    max_iter = getattr(args, "max_iterations", None)
+
+    print(f"Watching {repo} for specification changes (Ctrl+C to stop)...")
+    try:
+        while True:
+            current_snap = _snapshot_mtimes(mesh)
+            if last_snap is None or current_snap != last_snap:
+                last_snap = current_snap
+                report = mesh.check(
+                    scope_prefixes=getattr(args, "scope", None),
+                    changed_only=getattr(args, "changed", False),
+                )
+                ts = time.strftime("%H:%M:%S")
+                print(f"\n[{ts}] {format_terminal(report)}")
+            iterations += 1
+            if max_iter is not None and iterations >= max_iter:
+                break
+            time.sleep(args.interval)
+    except KeyboardInterrupt:
+        print("\nStopped SpecMesh watch.")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="specmesh",
@@ -99,6 +140,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "-q", "--questionnaire", action="store_true", help="Shortcut for 'specmesh questionnaire'"
     )
+    parser.add_argument("-w", "--watch", action="store_true", help="Shortcut for 'specmesh watch'")
     parser.add_argument("--repo", default=".", help="Repository root for shortcut flags")
     sub = parser.add_subparsers(dest="subcommand", required=False)
 
@@ -129,6 +171,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_q.add_argument("--out", default=None)
     p_q.set_defaults(func=_cmd_questionnaire)
 
+    p_w = sub.add_parser("watch", aliases=["w"], help="Watch artifacts and re-run check on save")
+    p_w.add_argument("--repo", default=".")
+    p_w.add_argument("--scope", action="append", default=None)
+    p_w.add_argument("--changed", action="store_true")
+    p_w.add_argument("--interval", type=float, default=1.0, help="Polling interval in seconds")
+    p_w.add_argument("--max-iterations", type=int, default=None, help=argparse.SUPPRESS)
+    p_w.set_defaults(func=_cmd_watch)
+
     return parser
 
 
@@ -149,6 +199,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.questionnaire:
         args.out = None
         return _cmd_questionnaire(args)
+    if args.watch:
+        args.interval = 1.0
+        args.max_iterations = None
+        return _cmd_watch(args)
     parser.print_help()
     return 0
 
