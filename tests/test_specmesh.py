@@ -148,3 +148,85 @@ def test_openapi_protobuf_puml_sql_clean_pass_and_cli_outputs(tmp_path: Path) ->
     assert cli_main(["q", "--repo", str(tmp_path)]) == 0
     assert cli_main(["-c", "--repo", str(tmp_path)]) == 0
     assert cli_main(["-q", "--repo", str(tmp_path)]) == 0
+
+
+def test_init_updates_gitignore_idempotently(tmp_path: Path) -> None:
+    gitignore = tmp_path / ".gitignore"
+    gitignore.write_text("node_modules/\n", encoding="utf-8")
+
+    assert cli_main(["init", "--repo", str(tmp_path)]) == 0
+    assert cli_main(["init", "--repo", str(tmp_path)]) == 0
+    lines = gitignore.read_text(encoding="utf-8").splitlines()
+    assert lines.count(".specmesh/") == 1
+
+
+def test_mermaid_file_and_embedded_markdown_sequence(tmp_path: Path) -> None:
+    (tmp_path / "flows").mkdir()
+    (tmp_path / "contracts").mkdir()
+    (tmp_path / "docs").mkdir()
+
+    (tmp_path / "flows" / "checkout.mmd").write_text(
+        "sequenceDiagram\n"
+        "  participant Web\n"
+        "  Web->>+OrderSvc: POST /v1/checkout\n"
+        "  alt invalid\n"
+        "    OrderSvc-->>-Web: return ES99\n"
+        "  end\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "contracts" / "ifa.md").write_text(
+        "## POST /v1/orders\n", encoding="utf-8"
+    )
+    (tmp_path / "docs" / "lld.md").write_text(
+        "## Error Matrix\n"
+        "| Error Code | HTTP Status |\n"
+        "| :--- | :--- |\n"
+        "| ES01 | 400 |\n\n"
+        "```mermaid\n"
+        "sequenceDiagram\n"
+        "  Kafka->>OrderSvc: UPDATE orders SET status='PAID'\n"
+        "```\n",
+        encoding="utf-8",
+    )
+
+    report = SpecMesh(tmp_path).check()
+    assert not report.passed
+    rule_ids = {f.rule_id for f in report.findings}
+    assert {"RULE-SEQ-01", "RULE-ERR-01", "RULE-ASYNC-01"}.issubset(rule_ids)
+
+
+def test_alter_table_fsm_dead_end_and_scope_filter(tmp_path: Path) -> None:
+    (tmp_path / "contracts").mkdir()
+    (tmp_path / "db").mkdir()
+    (tmp_path / "docs").mkdir()
+
+    (tmp_path / "contracts" / "ifa.md").write_text(
+        "| Parameter | Type | Mandatory | MaxLength |\n"
+        "| :--- | :--- | :--- | :--- |\n"
+        "| note | string | No | 120 |\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "db" / "002_alter.sql").write_text(
+        "ALTER TABLE orders ADD COLUMN note VARCHAR(50) NOT NULL;\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "docs" / "lld.md").write_text(
+        "## State Transition Matrix\n"
+        "| Current State | Trigger | Next State |\n"
+        "| :--- | :--- | :--- |\n"
+        "| NEW | submit | PENDING_REVIEW |\n"
+        "| ORPHAN_STATE | expire | CANCELLED |\n",
+        encoding="utf-8",
+    )
+
+    report = SpecMesh(tmp_path).check()
+    assert not report.passed
+    msgs = "\n".join(f.message for f in report.findings)
+    assert "maxLength (120) exceeds DB column length (50)" in msgs
+    assert "dead-end" in msgs  # PENDING_REVIEW
+    assert "unreachable" in msgs  # ORPHAN_STATE
+
+    # Scope filter to docs/ should only surface docs/ findings
+    scoped = SpecMesh(tmp_path).check(scope_prefixes=["docs/"])
+    assert all(f.artifact_path.startswith("docs/") or f.related_artifact.startswith("docs/") for f in scoped.findings)
+    assert any(f.rule_id == "RULE-FSM-01" for f in scoped.findings)

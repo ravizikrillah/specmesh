@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -26,7 +27,16 @@ from specmesh.rules import evaluate_rules
 class SpecMeshConfig:
     """Declarative configuration loaded from specmesh.yaml."""
 
-    flows: list[str] = field(default_factory=lambda: ["flows/**/*.puml", "**/*.puml"])
+    flows: list[str] = field(
+        default_factory=lambda: [
+            "flows/**/*.puml",
+            "**/*.puml",
+            "flows/**/*.mmd",
+            "flows/**/*.mermaid",
+            "**/*.mmd",
+            "**/*.mermaid",
+        ]
+    )
     contracts: list[str] = field(
         default_factory=lambda: [
             "contracts/**/*.yaml",
@@ -103,14 +113,18 @@ class SpecMesh:
         _collect(self.config.docs, ArtifactKind.MARKDOWN_SPEC)
         return artifacts
 
-    def check(self) -> CheckReport:
+    def check(
+        self,
+        scope_prefixes: list[str] | None = None,
+        changed_only: bool = False,
+    ) -> CheckReport:
         """Parse all discovered artifacts, build the graph, and run deterministic rules."""
         artifacts = self.discover_artifacts()
         graph = SemanticArchitectureGraph()
 
         for art in artifacts:
             full_path = self.repo_root / art.path
-            if art.kind == ArtifactKind.PLANTUML:
+            if art.kind in (ArtifactKind.PLANTUML, ArtifactKind.MERMAID):
                 n, e = parse_plantuml(full_path, art.path)
             elif art.kind == ArtifactKind.MARKDOWN_SPEC:
                 n, e = parse_markdown_spec(full_path, art.path)
@@ -125,6 +139,26 @@ class SpecMesh:
             graph.add(n, e)
 
         findings = evaluate_rules(graph, self.config.severity_overrides)
+
+        if scope_prefixes:
+            norm_prefixes = [p.strip("./") for p in scope_prefixes if p.strip()]
+            findings = [
+                f
+                for f in findings
+                if any(
+                    f.artifact_path.startswith(pref) or f.related_artifact.startswith(pref)
+                    for pref in norm_prefixes
+                )
+            ]
+
+        if changed_only:
+            changed = _git_changed_files(self.repo_root)
+            findings = [
+                f
+                for f in findings
+                if f.artifact_path in changed or f.related_artifact in changed
+            ]
+
         questions = [
             RefinementQuestion(
                 role=f.refinement_role,
@@ -147,10 +181,29 @@ class SpecMesh:
         )
 
 
+def _git_changed_files(repo_root: Path) -> set[str]:
+    """Return relative paths of modified/untracked files in git working tree."""
+    if not (repo_root / ".git").exists():
+        return set()
+    changed: set[str] = set()
+    proc = subprocess.run(
+        ["git", "status", "--porcelain"],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+    )
+    for line in proc.stdout.splitlines():
+        if len(line) > 3:
+            changed.add(line[3:].strip().split(" -> ")[-1])
+    return changed
+
+
 def _infer_kind(path: Path) -> ArtifactKind | None:
     suf = path.suffix.lower()
     if suf == ".puml":
         return ArtifactKind.PLANTUML
+    if suf in (".mmd", ".mermaid"):
+        return ArtifactKind.MERMAID
     if suf == ".proto":
         return ArtifactKind.PROTOBUF
     if suf == ".sql":

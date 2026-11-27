@@ -201,14 +201,31 @@ def _rule_db_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[Co
     return findings
 
 
+_TERMINAL_STATES = {
+    "COMPLETED",
+    "CANCELLED",
+    "CANCELED",
+    "FAILED",
+    "REJECTED",
+    "EXPIRED",
+    "CLOSED",
+    "DONE",
+    "TERMINATED",
+    "SUCCESS",
+    "ARCHIVED",
+    "ABORTED",
+}
+_INITIAL_STATES = {"NEW", "INIT", "INITIAL", "CREATED", "DRAFT", "START", "OPEN"}
+
+
 def _rule_fsm_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[CoherenceFinding]:
-    """State-Machine & Transition Completeness."""
+    """State-Machine & Transition Completeness (DB enum alignment + dead-end/unreachable states)."""
     findings: list[CoherenceFinding] = []
     states = graph.nodes_by_type("State")
     if not states:
         return findings
 
-    # Check if SQL status column has ENUM/CHECK values
+    # 1. Check if SQL status column has ENUM/CHECK values
     db_status_enums: set[str] = set()
     db_status_file = ""
     for col in graph.nodes_by_type("Column"):
@@ -244,6 +261,58 @@ def _rule_fsm_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[C
                     )
                 )
 
+    # 2. Dead-end & unreachable state detection on TRANSITIONS_TO edges
+    transitions = graph.edges_by_type("TRANSITIONS_TO")
+    if transitions:
+        outgoing: dict[str, set[str]] = {}
+        incoming: dict[str, set[str]] = {}
+        state_loc: dict[str, tuple[str, int]] = {}
+        for st in states:
+            state_loc.setdefault(st.name, (st.artifact_path, st.line))
+        for edge in transitions:
+            outgoing.setdefault(edge.source_name, set()).add(edge.target_name)
+            incoming.setdefault(edge.target_name, set()).add(edge.source_name)
+
+        all_state_names = set(state_loc.keys()) | set(outgoing.keys()) | set(incoming.keys())
+        for s_name in sorted(all_state_names):
+            art_path, line_num = state_loc.get(s_name, (transitions[0].artifact_path, transitions[0].line))
+            if s_name not in _TERMINAL_STATES and not outgoing.get(s_name):
+                findings.append(
+                    CoherenceFinding(
+                        rule_id="RULE-FSM-01",
+                        severity=severity,
+                        message=(
+                            f"Non-terminal state '{s_name}' in {art_path}:L{line_num} is a dead-end "
+                            "(no outgoing transition)."
+                        ),
+                        artifact_path=art_path,
+                        line=line_num,
+                        refinement_role="PO",
+                        refinement_question=(
+                            f"State `{s_name}` (`{art_path}` L{line_num}) has no outgoing transitions. "
+                            "Which trigger or terminal state can it transition to?"
+                        ),
+                    )
+                )
+            if s_name not in _INITIAL_STATES and not incoming.get(s_name):
+                findings.append(
+                    CoherenceFinding(
+                        rule_id="RULE-FSM-01",
+                        severity=severity,
+                        message=(
+                            f"State '{s_name}' in {art_path}:L{line_num} is unreachable "
+                            "(no incoming transition)."
+                        ),
+                        artifact_path=art_path,
+                        line=line_num,
+                        refinement_role="PO",
+                        refinement_question=(
+                            f"State `{s_name}` (`{art_path}` L{line_num}) has no incoming transitions. "
+                            "Is it an initial state or is a transition missing from the State Matrix?"
+                        ),
+                    )
+                )
+
     return findings
 
 
@@ -251,7 +320,7 @@ def _rule_err_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[C
     """Error Branch Symmetry between .puml and API/LLD matrices."""
     findings: list[CoherenceFinding] = []
     puml_errors = [
-        n for n in graph.nodes_by_type("ErrorCode") if n.artifact_path.endswith(".puml")
+        n for n in graph.nodes_by_type("ErrorCode") if n.metadata.get("source") == "sequence_flow"
     ]
     if not puml_errors:
         return findings
@@ -259,7 +328,7 @@ def _rule_err_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[C
     documented_errors = {
         n.name.upper()
         for n in graph.nodes_by_type("ErrorCode")
-        if not n.artifact_path.endswith(".puml")
+        if n.metadata.get("source") != "sequence_flow"
     }
     if not documented_errors:
         return findings

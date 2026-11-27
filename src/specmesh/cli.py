@@ -10,6 +10,22 @@ from specmesh.engine import SpecMesh, SpecMeshConfig
 from specmesh.outputs import format_questionnaire_markdown, format_sarif, format_terminal
 
 
+def _ensure_gitignore(repo: Path) -> bool:
+    """Append '.specmesh/' to .gitignore if .gitignore or .git exists and entry is missing."""
+    gitignore = repo / ".gitignore"
+    if not gitignore.exists() and not (repo / ".git").exists():
+        return False
+
+    existing = gitignore.read_text(encoding="utf-8") if gitignore.exists() else ""
+    lines = [line.strip() for line in existing.splitlines()]
+    if ".specmesh/" in lines or ".specmesh" in lines:
+        return False
+
+    prefix = "" if (not existing or existing.endswith("\n")) else "\n"
+    gitignore.write_text(f"{existing}{prefix}.specmesh/\n", encoding="utf-8")
+    return True
+
+
 def _cmd_init(args: argparse.Namespace) -> int:
     repo = Path(args.repo).resolve()
     cfg_path = repo / "specmesh.yaml"
@@ -18,13 +34,18 @@ def _cmd_init(args: argparse.Namespace) -> int:
         print(f"Initialized SpecMesh config at {cfg_path}")
     else:
         print(f"SpecMesh config already exists at {cfg_path}")
+    if not getattr(args, "no_gitignore", False) and _ensure_gitignore(repo):
+        print(f"Added .specmesh/ to {repo / '.gitignore'}")
     return 0
 
 
 def _cmd_check(args: argparse.Namespace) -> int:
     repo = Path(args.repo).resolve()
     mesh = SpecMesh(repo)
-    report = mesh.check()
+    report = mesh.check(
+        scope_prefixes=getattr(args, "scope", None),
+        changed_only=getattr(args, "changed", False),
+    )
 
     if args.json_out:
         out_p = Path(args.json_out)
@@ -53,7 +74,10 @@ def _cmd_check(args: argparse.Namespace) -> int:
 
 def _cmd_questionnaire(args: argparse.Namespace) -> int:
     repo = Path(args.repo).resolve()
-    report = SpecMesh(repo).check()
+    report = SpecMesh(repo).check(
+        scope_prefixes=getattr(args, "scope", None),
+        changed_only=getattr(args, "changed", False),
+    )
     md = format_questionnaire_markdown(report)
     if args.out:
         out_p = Path(args.out)
@@ -81,12 +105,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_init = sub.add_parser("init", aliases=["i"], help="Create default specmesh.yaml")
     p_init.add_argument("--repo", default=".")
     p_init.add_argument("--force", action="store_true")
+    p_init.add_argument("--no-gitignore", action="store_true", help="Do not update .gitignore")
     p_init.set_defaults(func=_cmd_init)
 
     p_check = sub.add_parser(
         "check", aliases=["c"], help="Run deterministic cross-artifact coherence check"
     )
     p_check.add_argument("--repo", default=".")
+    p_check.add_argument("--scope", action="append", default=None, help="Filter findings to path prefix(es)")
+    p_check.add_argument("--changed", action="store_true", help="Filter findings to git-changed files")
     p_check.add_argument("--format", choices=["text", "json", "sarif"], default="text")
     p_check.add_argument("--json-out", default=None, help="Write specmesh-report.json")
     p_check.add_argument("--sarif-out", default=None, help="Write specmesh.sarif")
@@ -97,6 +124,8 @@ def build_parser() -> argparse.ArgumentParser:
         "questionnaire", aliases=["q"], help="Generate Refinement Gap Questionnaire"
     )
     p_q.add_argument("--repo", default=".")
+    p_q.add_argument("--scope", action="append", default=None, help="Filter questions to path prefix(es)")
+    p_q.add_argument("--changed", action="store_true", help="Filter questions to git-changed files")
     p_q.add_argument("--out", default=None)
     p_q.set_defaults(func=_cmd_questionnaire)
 

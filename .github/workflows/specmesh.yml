@@ -1,0 +1,43 @@
+name: SpecMesh Coherence Gate
+
+on:
+  pull_request:
+    paths:
+      - "**/*.puml"
+      - "**/*.mmd"
+      - "**/*.mermaid"
+      - "**/*.md"
+      - "**/*.sql"
+      - "**/*.proto"
+      - "**/openapi*.yaml"
+      - "**/specmesh.yaml"
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  specmesh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+
+      - name: Run SpecMesh Cross-Artifact Check
+        id: specmesh
+        continue-on-error: true
+        run: |
+          uvx --from git+https://github.com/ravizikrillah/specmesh.git specmesh check \
+            --sarif-out .specmesh/specmesh.sarif \
+            --questionnaire-out .specmesh/refinement.md
+
+      - name: Upload SARIF to GitHub Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: .specmesh/specmesh.sarif
+
+      - name: Fail if SpecMesh reported errors
+        if: steps.specmesh.outcome == 'failure'
+        run: exit 1

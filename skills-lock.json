@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "skills": {
+    "specmesh": {
+      "source": "ravizikrillah/specmesh",
+      "commit": "bf7a5f2a7d10cb755a8b9799b6b2fa2c2ac2fed4",
+      "sourceType": "github",
+      "skillPath": "skills/specmesh/SKILL.md",
+      "computedHash": "26f70486b8fa4a30a2e3e2865dda8253792dd80e7b3cae26b2bf175065c5dd01"
+    }
+  }
+}

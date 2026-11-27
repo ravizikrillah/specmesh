@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 from specmesh.models import SemanticEdge, SemanticNode
+from specmesh.parsers.plantuml import parse_sequence_lines
 
 _ENDPOINT_HDR_RE = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE)\s+(/[A-Za-z0-9_{}/.\-]+)")
 _RPC_HDR_RE = re.compile(r"`?([A-Z][A-Za-z0-9_]*\.[A-Z][A-Za-z0-9_]*)`?")
@@ -84,7 +85,21 @@ def parse_markdown_spec(
                 SemanticNode("RpcMethod", rpc_name, rel_path, line_num, {"source": "markdown_ifa"})
             )
 
-        # 2. Fenced code blocks (json)
+        # 2. Fenced code blocks (json or mermaid sequenceDiagram)
+        if line.lstrip().startswith("```mermaid"):
+            block_start = line_num
+            i += 1
+            buf_mmd: list[str] = []
+            while i < len(lines) and not lines[i].lstrip().startswith("```"):
+                buf_mmd.append(lines[i])
+                i += 1
+            if any("sequencediagram" in b.lower() for b in buf_mmd):
+                m_nodes, m_edges = parse_sequence_lines(buf_mmd, rel_path, start_line=block_start + 1)
+                nodes.extend(m_nodes)
+                edges.extend(m_edges)
+            i += 1
+            continue
+
         if line.lstrip().startswith("```json"):
             block_start = line_num
             i += 1

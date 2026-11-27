@@ -23,6 +23,9 @@ def parse_sql_ddl(path: Path, rel_path: str) -> tuple[list[SemanticNode], list[S
         return nodes, edges
 
     for stmt in statements:
+        if isinstance(stmt, exp.Alter):
+            _parse_alter_table(stmt, rel_path, nodes)
+            continue
         if not isinstance(stmt, exp.Create):
             continue
         schema_exp = stmt.this
@@ -39,47 +42,74 @@ def parse_sql_ddl(path: Path, rel_path: str) -> tuple[list[SemanticNode], list[S
 
         for expr in schema_exp.expressions:
             if isinstance(expr, exp.ColumnDef):
-                col_name = expr.name.lower()
-                kind = expr.args.get("kind")
-                data_type = kind.sql() if kind else ""
-                max_len = _extract_type_length(kind)
-                not_null = any(
-                    isinstance(c.kind, exp.NotNullColumnConstraint)
-                    for c in expr.constraints
-                )
-                has_default = any(
-                    isinstance(c.kind, exp.DefaultColumnConstraint)
-                    for c in expr.constraints
-                )
-                is_unique = any(
-                    isinstance(c.kind, (exp.UniqueColumnConstraint, exp.PrimaryKeyColumnConstraint))
-                    for c in expr.constraints
-                )
-                enum_vals = table_checks.get(col_name, [])
-                for c in expr.constraints:
-                    if isinstance(c.kind, exp.CheckColumnConstraint):
-                        _extract_check_enums(c.kind, table_checks, forced_col=col_name)
-                        enum_vals = table_checks.get(col_name, enum_vals)
+                _append_column_def(expr, table_name, rel_path, table_checks, nodes)
 
+    return nodes, edges
+
+
+def _append_column_def(
+    expr: exp.ColumnDef,
+    table_name: str,
+    rel_path: str,
+    table_checks: dict[str, list[str]],
+    nodes: list[SemanticNode],
+) -> None:
+    col_name = expr.name.lower()
+    kind = expr.args.get("kind")
+    data_type = kind.sql() if kind else ""
+    max_len = _extract_type_length(kind)
+    not_null = any(isinstance(c.kind, exp.NotNullColumnConstraint) for c in expr.constraints)
+    has_default = any(isinstance(c.kind, exp.DefaultColumnConstraint) for c in expr.constraints)
+    is_unique = any(
+        isinstance(c.kind, (exp.UniqueColumnConstraint, exp.PrimaryKeyColumnConstraint))
+        for c in expr.constraints
+    )
+    enum_vals = list(table_checks.get(col_name, []))
+    for c in expr.constraints:
+        if isinstance(c.kind, exp.CheckColumnConstraint):
+            _extract_check_enums(c.kind, table_checks, forced_col=col_name)
+            enum_vals = list(table_checks.get(col_name, enum_vals))
+
+    nodes.append(
+        SemanticNode(
+            "Column",
+            col_name,
+            rel_path,
+            1,
+            {
+                "table": table_name,
+                "type": data_type,
+                "max_length": max_len,
+                "not_null": not_null,
+                "has_default": has_default,
+                "unique": is_unique,
+                "enum": enum_vals,
+            },
+        )
+    )
+
+
+def _parse_alter_table(stmt: exp.Alter, rel_path: str, nodes: list[SemanticNode]) -> None:
+    """Extract added columns and CHECK constraints from ALTER TABLE statements."""
+    table_exp = stmt.this
+    table_name = table_exp.name.lower() if hasattr(table_exp, "name") else str(table_exp).lower()
+    table_checks: dict[str, list[str]] = {}
+
+    for action in stmt.args.get("actions") or []:
+        if isinstance(action, exp.ColumnDef):
+            _append_column_def(action, table_name, rel_path, table_checks, nodes)
+        elif isinstance(action, exp.AddConstraint):
+            _extract_check_enums(action, table_checks)
+            for col_name, enums in table_checks.items():
                 nodes.append(
                     SemanticNode(
                         "Column",
                         col_name,
                         rel_path,
                         1,
-                        {
-                            "table": table_name,
-                            "type": data_type,
-                            "max_length": max_len,
-                            "not_null": not_null,
-                            "has_default": has_default,
-                            "unique": is_unique,
-                            "enum": enum_vals,
-                        },
+                        {"table": table_name, "enum": enums},
                     )
                 )
-
-    return nodes, edges
 
 
 def _extract_type_length(kind: Any) -> int | None:

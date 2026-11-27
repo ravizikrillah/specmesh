@@ -11,6 +11,7 @@ class ArtifactKind(str, Enum):
     """Supported System Analyst source artifact types."""
 
     PLANTUML = "plantuml"
+    MERMAID = "mermaid"
     MARKDOWN_SPEC = "markdown_spec"
     OPENAPI = "openapi"
     ASYNCAPI = "asyncapi"

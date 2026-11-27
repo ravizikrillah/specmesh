@@ -12,7 +12,7 @@ _PARTICIPANT_RE = re.compile(
     re.IGNORECASE,
 )
 _MSG_RE = re.compile(
-    r"^\s*([A-Za-z0-9_.\-]+)\s*(?:->|-->|->>|-->>|<-|<--)\s*([A-Za-z0-9_.\-]+)\s*:\s*(.+)$"
+    r"^\s*([A-Za-z0-9_.\-]+)\s*(?:->|-->|->>|-->>|<-|<--)[+-]?\s*([A-Za-z0-9_.\-]+)\s*:\s*(.+)$"
 )
 _ENDPOINT_RE = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE)\s+(/[A-Za-z0-9_{}/.\-]+)")
 _RPC_SERVICE_RE = re.compile(r"\b([A-Z][A-Za-z0-9_]*Service\.[A-Z][A-Za-z0-9_]*)\b")
@@ -31,17 +31,24 @@ _PAYLOAD_FIELD_RE = re.compile(r"\b([a-z][a-z0-9_]{2,40})\b")
 
 
 def parse_plantuml(path: Path, rel_path: str) -> tuple[list[SemanticNode], list[SemanticEdge]]:
-    """Extract behavioral nodes and edges from a PlantUML sequence diagram."""
+    """Extract behavioral nodes and edges from a PlantUML or Mermaid sequence diagram."""
+    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    return parse_sequence_lines(lines, rel_path, start_line=1)
+
+
+def parse_sequence_lines(
+    lines: list[str], rel_path: str, start_line: int = 1
+) -> tuple[list[SemanticNode], list[SemanticEdge]]:
+    """Shared line parser for PlantUML (.puml) and Mermaid (sequenceDiagram) flows."""
     nodes: list[SemanticNode] = []
     edges: list[SemanticEdge] = []
     seen_participants: set[str] = set()
     in_error_branch = False
     is_async_flow = False
 
-    lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    for line_num, raw_line in enumerate(lines, start=1):
+    for line_num, raw_line in enumerate(lines, start=start_line):
         line = raw_line.strip()
-        if not line or line.startswith("'"):
+        if not line or line.startswith(("'", "%%")):
             continue
 
         if p_match := _PARTICIPANT_RE.match(line):
@@ -58,7 +65,15 @@ def parse_plantuml(path: Path, rel_path: str) -> tuple[list[SemanticNode], list[
                 for kw in ("fail", "error", "timeout", "duplicate", "invalid", "4", "5", "es")
             )
             for code in _ERR_CODE_RE.findall(cond):
-                nodes.append(SemanticNode("ErrorCode", code, rel_path, line_num, {"branch": cond}))
+                nodes.append(
+                    SemanticNode(
+                        "ErrorCode",
+                        code,
+                        rel_path,
+                        line_num,
+                        {"branch": cond, "source": "sequence_flow"},
+                    )
+                )
             continue
 
         if line.lower() == "end":
@@ -102,6 +117,9 @@ def parse_plantuml(path: Path, rel_path: str) -> tuple[list[SemanticNode], list[
                 )
                 edges.append(SemanticEdge("CALLS", src, rpc_name, rel_path, line_num))
 
+            if any(kw in src.lower() for kw in ("kafka", "mq", "webhook", "queue")):
+                is_async_flow = True
+
             if topic_match := _TOPIC_RE.search(label):
                 topic = topic_match.group(1)
                 is_async_flow = True
@@ -126,7 +144,15 @@ def parse_plantuml(path: Path, rel_path: str) -> tuple[list[SemanticNode], list[
 
             if in_error_branch or "return" in label.lower() or "error" in label.lower():
                 for code in _ERR_CODE_RE.findall(label):
-                    nodes.append(SemanticNode("ErrorCode", code, rel_path, line_num, {"label": label}))
+                    nodes.append(
+                        SemanticNode(
+                            "ErrorCode",
+                            code,
+                            rel_path,
+                            line_num,
+                            {"label": label, "source": "sequence_flow"},
+                        )
+                    )
                     edges.append(SemanticEdge("RETURNS_ERROR", src, code, rel_path, line_num))
 
     return nodes, edges
