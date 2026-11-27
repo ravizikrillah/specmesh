@@ -13,6 +13,10 @@ from specmesh.models import SemanticEdge, SemanticNode
 
 _PROTO_SERVICE_RE = re.compile(r"^\s*service\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{")
 _PROTO_RPC_RE = re.compile(r"^\s*rpc\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+_PROTO_MSG_RE = re.compile(r"^\s*message\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{")
+_PROTO_FIELD_RE = re.compile(
+    r"^\s*(?:repeated\s+|optional\s+)?([A-Za-z0-9_.]+)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*\d+"
+)
 _PROTO_ENUM_RE = re.compile(r"^\s*enum\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{")
 _PROTO_ENUM_VAL_RE = re.compile(r"^\s*([A-Z][A-Z0-9_]*)\s*=\s*\d+\s*;")
 
@@ -120,6 +124,7 @@ def parse_protobuf_lines(
     edges: list[SemanticEdge] = []
     current_service: str | None = None
     current_enum: str | None = None
+    current_message: str | None = None
 
     for line_num, raw_line in enumerate(lines, start=start_line):
         line = raw_line.split("//", 1)[0].strip()
@@ -129,18 +134,36 @@ def parse_protobuf_lines(
         if svc_m := _PROTO_SERVICE_RE.match(line):
             current_service = svc_m.group(1)
             continue
+        if msg_m := _PROTO_MSG_RE.match(line):
+            current_message = msg_m.group(1)
+            continue
         if enum_m := _PROTO_ENUM_RE.match(line):
             current_enum = enum_m.group(1)
             continue
         if line == "}":
             current_service = None
             current_enum = None
+            current_message = None
             continue
 
         if current_service and (rpc_m := _PROTO_RPC_RE.match(line)):
             rpc_name = f"{current_service}.{rpc_m.group(1)}"
             nodes.append(
                 SemanticNode("RpcMethod", rpc_name, rel_path, line_num, {"source": "protobuf"})
+            )
+        elif current_message and (fld_m := _PROTO_FIELD_RE.match(line)):
+            nodes.append(
+                SemanticNode(
+                    "ContractField",
+                    fld_m.group(2),
+                    rel_path,
+                    line_num,
+                    {
+                        "owner": current_message,
+                        "type": fld_m.group(1),
+                        "source": "protobuf",
+                    },
+                )
             )
         elif current_enum and (val_m := _PROTO_ENUM_VAL_RE.match(line)):
             val = val_m.group(1)

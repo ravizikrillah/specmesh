@@ -334,3 +334,34 @@ def test_mermaid_statediagram_v2_populates_fsm_graph(tmp_path: Path) -> None:
     assert cli_main(["graph", "--repo", str(tmp_path), "--out", str(html_out)]) == 0
     html = html_out.read_text(encoding="utf-8")
     assert '"TRANSITIONS_TO"' in html and '"COMPLETED"' in html
+
+
+def test_contract_to_contract_drift_and_pii_security_rule(tmp_path: Path) -> None:
+    (tmp_path / "contracts").mkdir()
+    (tmp_path / "flows").mkdir()
+
+    (tmp_path / "flows" / "verify.puml").write_text(
+        "@startuml\nWeb -> AuthSvc : GET /v1/users/verify?nik=123\n@enduml\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "contracts" / "auth.md").write_text(
+        "## GET /v1/users/verify\n\n"
+        "| Parameter | Type | Mandatory |\n"
+        "| :--- | :--- | :--- |\n"
+        "| retry_count | string | Yes |\n"
+        "| otp_code | string | Yes |\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "contracts" / "auth.proto").write_text(
+        "syntax = \"proto3\";\n"
+        "message VerifyRequest {\n"
+        "  int32 retry_count = 1;\n"
+        "}\n",
+        encoding="utf-8",
+    )
+
+    report = SpecMesh(tmp_path).check()
+    assert not report.passed
+    rule_ids = {f.rule_id for f in report.findings}
+    assert "RULE-CONTRACT-01" in rule_ids
+    assert "RULE-SEC-01" in rule_ids

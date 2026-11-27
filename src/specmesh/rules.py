@@ -10,8 +10,10 @@ DEFAULT_RULE_SEVERITIES: dict[str, Severity] = {
     "RULE-DB-01": Severity.ERROR,
     "RULE-FSM-01": Severity.ERROR,
     "RULE-ERR-01": Severity.ERROR,
+    "RULE-CONTRACT-01": Severity.ERROR,
     "RULE-ASYNC-01": Severity.WARNING,
     "RULE-ORPHAN-01": Severity.WARNING,
+    "RULE-SEC-01": Severity.WARNING,
 }
 
 
@@ -37,6 +39,10 @@ def evaluate_rules(
         findings.extend(_rule_async_01(graph, severities["RULE-ASYNC-01"]))
     if severities["RULE-ORPHAN-01"] != Severity.OFF:
         findings.extend(_rule_orphan_01(graph, severities["RULE-ORPHAN-01"]))
+    if severities["RULE-CONTRACT-01"] != Severity.OFF:
+        findings.extend(_rule_contract_01(graph, severities["RULE-CONTRACT-01"]))
+    if severities["RULE-SEC-01"] != Severity.OFF:
+        findings.extend(_rule_sec_01(graph, severities["RULE-SEC-01"]))
     return findings
 
 
@@ -453,4 +459,149 @@ def _rule_orphan_01(graph: SemanticArchitectureGraph, severity: Severity) -> lis
                 ),
             )
         )
+    return findings
+
+
+def _canonical_type(raw_type: str) -> str:
+    t = raw_type.strip().lower()
+    if t in ("str", "string", "text", "uuid"):
+        return "string"
+    if t in ("int", "int32", "int64", "integer", "uint32", "uint64", "sint32", "sint64"):
+        return "integer"
+    if t in ("float", "double", "number", "decimal"):
+        return "number"
+    if t in ("bool", "boolean"):
+        return "boolean"
+    return t
+
+
+def _rule_contract_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[CoherenceFinding]:
+    """Contract-to-Contract Drift: detects field type conflicts between REST/IFA and Protobuf."""
+    findings: list[CoherenceFinding] = []
+    proto_fields: dict[str, list] = {}
+    rest_fields: dict[str, list] = {}
+
+    for f in graph.nodes_by_type("ContractField"):
+        src = f.metadata.get("source")
+        if src == "protobuf":
+            proto_fields.setdefault(f.name.lower(), []).append(f)
+        elif src in ("openapi_schema", "markdown_table"):
+            rest_fields.setdefault(f.name.lower(), []).append(f)
+
+    if not proto_fields or not rest_fields:
+        return findings
+
+    seen: set[tuple[str, str, str]] = set()
+    for fname, p_list in proto_fields.items():
+        if fname not in rest_fields:
+            continue
+        for pf in p_list:
+            p_type = _canonical_type(pf.metadata.get("type", ""))
+            if not p_type:
+                continue
+            for rf in rest_fields[fname]:
+                r_type = _canonical_type(rf.metadata.get("type", ""))
+                if not r_type or p_type == r_type:
+                    continue
+                if {p_type, r_type} == {"integer", "number"}:
+                    continue
+                key = (fname, rf.artifact_path, pf.artifact_path)
+                if key in seen:
+                    continue
+                seen.add(key)
+                findings.append(
+                    CoherenceFinding(
+                        rule_id="RULE-CONTRACT-01",
+                        severity=severity,
+                        message=(
+                            f"Field '{pf.name}' type '{r_type}' in {rf.artifact_path}:L{rf.line} "
+                            f"conflicts with Protobuf type '{p_type}' in {pf.artifact_path}:L{pf.line}."
+                        ),
+                        artifact_path=rf.artifact_path,
+                        line=rf.line,
+                        related_artifact=pf.artifact_path,
+                        related_line=pf.line,
+                        refinement_role="Backend",
+                        refinement_question=(
+                            f"Field `{pf.name}` is `{r_type}` in `{rf.artifact_path}` (L{rf.line}) "
+                            f"but `{p_type}` in `{pf.artifact_path}` (L{pf.line}). Which contract type is authoritative?"
+                        ),
+                    )
+                )
+    return findings
+
+
+_PII_SENSITIVE_NAMES = {
+    "nik",
+    "no_kk",
+    "ktp",
+    "password",
+    "passwd",
+    "pin",
+    "otp",
+    "otp_code",
+    "token",
+    "secret",
+    "api_key",
+}
+
+
+def _rule_sec_01(graph: SemanticArchitectureGraph, severity: Severity) -> list[CoherenceFinding]:
+    """PII & Security Hygiene Gate: flags sensitive PII/auth fields exposed in GET URLs or params."""
+    findings: list[CoherenceFinding] = []
+    seen: set[tuple[str, str, int]] = set()
+
+    for ep in graph.nodes_by_type("Endpoint"):
+        if not ep.name.startswith("GET "):
+            continue
+        lower_ep = ep.name.lower()
+        for pii in sorted(_PII_SENSITIVE_NAMES):
+            if pii in lower_ep or pii in (ep.metadata.get("referenced_fields") or []):
+                key = (pii, ep.artifact_path, ep.line)
+                if key in seen:
+                    continue
+                seen.add(key)
+                findings.append(
+                    CoherenceFinding(
+                        rule_id="RULE-SEC-01",
+                        severity=severity,
+                        message=(
+                            f"Sensitive PII/auth field '{pii}' exposed in GET endpoint '{ep.name}' "
+                            f"({ep.artifact_path}:L{ep.line}); risk of URL/access-log leakage."
+                        ),
+                        artifact_path=ep.artifact_path,
+                        line=ep.line,
+                        refinement_role="Backend",
+                        refinement_question=(
+                            f"Endpoint `{ep.name}` (`{ep.artifact_path}` L{ep.line}) exposes `{pii}` via GET. "
+                            "Should this be moved to a POST body or tokenized/masked?"
+                        ),
+                    )
+                )
+
+    for field in graph.nodes_by_type("ContractField"):
+        owner = str(field.metadata.get("owner", ""))
+        if owner.startswith("GET ") and field.name.lower() in _PII_SENSITIVE_NAMES:
+            key = (field.name.lower(), field.artifact_path, field.line)
+            if key in seen:
+                continue
+            seen.add(key)
+            findings.append(
+                CoherenceFinding(
+                    rule_id="RULE-SEC-01",
+                    severity=severity,
+                    message=(
+                        f"Sensitive PII/auth parameter '{field.name}' defined under GET contract "
+                        f"'{owner}' ({field.artifact_path}:L{field.line})."
+                    ),
+                    artifact_path=field.artifact_path,
+                    line=field.line,
+                    refinement_role="Backend",
+                    refinement_question=(
+                        f"Sensitive field `{field.name}` is under `{owner}` (`{field.artifact_path}` L{field.line}). "
+                        "Should it be moved to POST body to avoid URL/log exposure?"
+                    ),
+                )
+            )
+
     return findings

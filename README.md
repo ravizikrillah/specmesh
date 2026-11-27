@@ -31,8 +31,10 @@
 | `RULE-DB-01` | `ERROR` | Contract `required`, `maxLength`, and `enum` values align with SQL DDL `NOT NULL`, `VARCHAR(n)`, and `CHECK`/`ENUM`. |
 | `RULE-FSM-01` | `ERROR` | LLD State Transition Matrix states align with DB constraints and have no dead-end or unreachable states. |
 | `RULE-ERR-01` | `ERROR` | `.puml` `alt`/`opt` error codes (`4xx`/`5xx`/`ESxx`) match API responses and LLD Error Matrix. |
+| `RULE-CONTRACT-01` | `ERROR` | Detects field type conflicts between REST/IFA contracts and Protobuf messages. |
 | `RULE-ASYNC-01` | `WARNING` | Async Kafka/webhook DB mutations include `idempotency_key` protection. |
 | `RULE-ORPHAN-01` | `WARNING` | Contract endpoints (`IFA.md`/OpenAPI) that are never called in any sequence diagram. |
+| `RULE-SEC-01` | `WARNING` | Flags sensitive PII/auth fields (`nik`, `otp`, `password`, `pin`, `token`) exposed in `GET` endpoints/params. |
 
 ## Installation
 
