@@ -79,6 +79,7 @@ def test_openapi_protobuf_puml_sql_clean_pass_and_cli_outputs(tmp_path: Path) ->
         "@startuml\n"
         "ApiGw -> PaySvc : POST /v1/payments\n"
         "ApiGw -> LedgerSvc : LedgerService.PostEntry\n"
+        "PaySvc --> ApiGw : return GeneratePDFResponse.PdfContent / K.TEL5765\n"
         "alt invalid\n"
         "  PaySvc --> ApiGw : return 400\n"
         "end\n"
@@ -141,3 +142,9 @@ def test_openapi_protobuf_puml_sql_clean_pass_and_cli_outputs(tmp_path: Path) ->
     assert json.loads(report_json.read_text(encoding="utf-8"))["passed"] is True
     assert json.loads(sarif_out.read_text(encoding="utf-8"))["version"] == "2.1.0"
     assert "Ready for Refinement" in q_out.read_text(encoding="utf-8")
+
+    # Verify short flags (-c, -q) and subcommand aliases (c, q)
+    assert cli_main(["c", "--repo", str(tmp_path)]) == 0
+    assert cli_main(["q", "--repo", str(tmp_path)]) == 0
+    assert cli_main(["-c", "--repo", str(tmp_path)]) == 0
+    assert cli_main(["-q", "--repo", str(tmp_path)]) == 0

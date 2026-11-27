@@ -15,7 +15,8 @@ _MSG_RE = re.compile(
     r"^\s*([A-Za-z0-9_.\-]+)\s*(?:->|-->|->>|-->>|<-|<--)\s*([A-Za-z0-9_.\-]+)\s*:\s*(.+)$"
 )
 _ENDPOINT_RE = re.compile(r"\b(GET|POST|PUT|PATCH|DELETE)\s+(/[A-Za-z0-9_{}/.\-]+)")
-_RPC_RE = re.compile(r"\b([A-Z][A-Za-z0-9_]*\.[A-Z][A-Za-z0-9_]*)\b")
+_RPC_SERVICE_RE = re.compile(r"\b([A-Z][A-Za-z0-9_]*Service\.[A-Z][A-Za-z0-9_]*)\b")
+_RPC_GRPC_CTX_RE = re.compile(r"\b([A-Z][A-Za-z0-9_]{2,}\.[A-Z][A-Za-z0-9_]{2,})\b")
 _TOPIC_RE = re.compile(
     r"(?:publish|emit|consume|kafka|topic)\s*[:(]?\s*`?([A-Za-z0-9_.\-]+)`?",
     re.IGNORECASE,
@@ -89,7 +90,12 @@ def parse_plantuml(path: Path, rel_path: str) -> tuple[list[SemanticNode], list[
                 )
                 edges.append(SemanticEdge("CALLS", src, ep_name, rel_path, line_num))
 
-            if rpc_match := _RPC_RE.search(label):
+            rpc_match = _RPC_SERVICE_RE.search(label)
+            if not rpc_match and "grpc" in label.lower():
+                candidate = _RPC_GRPC_CTX_RE.search(label)
+                if candidate and not candidate.group(1).split(".")[0].endswith(("Response", "Request")):
+                    rpc_match = candidate
+            if rpc_match:
                 rpc_name = rpc_match.group(1)
                 nodes.append(
                     SemanticNode("RpcMethod", rpc_name, rel_path, line_num, {"source": "sequence_call"})

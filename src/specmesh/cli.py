@@ -70,14 +70,22 @@ def build_parser() -> argparse.ArgumentParser:
         prog="specmesh",
         description="Deterministic Cross-Artifact Semantic Coherence & Pre-Refinement Gate for System Analysts",
     )
-    sub = parser.add_subparsers(dest="subcommand", required=True)
+    parser.add_argument("-i", "--init", action="store_true", help="Shortcut for 'specmesh init'")
+    parser.add_argument("-c", "--check", action="store_true", help="Shortcut for 'specmesh check'")
+    parser.add_argument(
+        "-q", "--questionnaire", action="store_true", help="Shortcut for 'specmesh questionnaire'"
+    )
+    parser.add_argument("--repo", default=".", help="Repository root for shortcut flags")
+    sub = parser.add_subparsers(dest="subcommand", required=False)
 
-    p_init = sub.add_parser("init", help="Create default specmesh.yaml")
+    p_init = sub.add_parser("init", aliases=["i"], help="Create default specmesh.yaml")
     p_init.add_argument("--repo", default=".")
     p_init.add_argument("--force", action="store_true")
     p_init.set_defaults(func=_cmd_init)
 
-    p_check = sub.add_parser("check", help="Run deterministic cross-artifact coherence check")
+    p_check = sub.add_parser(
+        "check", aliases=["c"], help="Run deterministic cross-artifact coherence check"
+    )
     p_check.add_argument("--repo", default=".")
     p_check.add_argument("--format", choices=["text", "json", "sarif"], default="text")
     p_check.add_argument("--json-out", default=None, help="Write specmesh-report.json")
@@ -85,7 +93,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_check.add_argument("--questionnaire-out", default=None, help="Write refinement questionnaire .md")
     p_check.set_defaults(func=_cmd_check)
 
-    p_q = sub.add_parser("questionnaire", help="Generate Refinement Gap Questionnaire")
+    p_q = sub.add_parser(
+        "questionnaire", aliases=["q"], help="Generate Refinement Gap Questionnaire"
+    )
     p_q.add_argument("--repo", default=".")
     p_q.add_argument("--out", default=None)
     p_q.set_defaults(func=_cmd_questionnaire)
@@ -96,7 +106,22 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    return int(args.func(args))
+    if hasattr(args, "func"):
+        return int(args.func(args))
+    if args.init:
+        args.force = False
+        return _cmd_init(args)
+    if args.check:
+        args.format = "text"
+        args.json_out = None
+        args.sarif_out = None
+        args.questionnaire_out = None
+        return _cmd_check(args)
+    if args.questionnaire:
+        args.out = None
+        return _cmd_questionnaire(args)
+    parser.print_help()
+    return 0
 
 
 if __name__ == "__main__":

@@ -7,11 +7,18 @@ description: Use SpecMesh to deterministically check cross-artifact consistency 
 
 Use this skill whenever reviewing or authoring System Analyst specifications (`.puml`, `IFA/LLD .md`, `openapi.yaml`, `.proto`, `.sql`) for a new feature or Change Request.
 
+## Installation (Global CLI)
+
+```bash
+uv tool install git+https://github.com/ravizikrillah/specmesh.git
+```
+
 ## Quick Commands
 
-- Initialize `specmesh.yaml`: `specmesh init --repo .`
-- Run deterministic cross-artifact check: `specmesh check --repo . --format json`
-- Export SARIF & Refinement Questionnaire: `specmesh check --repo . --sarif-out .specmesh/specmesh.sarif --questionnaire-out .specmesh/refinement.md`
+- Initialize `specmesh.yaml`: `specmesh init` (or `specmesh -i` / `specmesh i`)
+- Run deterministic cross-artifact check: `specmesh check` (or `specmesh -c` / `specmesh c`)
+- Generate Refinement Gap Questionnaire: `specmesh questionnaire` (or `specmesh -q` / `specmesh q`)
+- Export JSON, SARIF & Questionnaire: `specmesh check --json-out .specmesh/report.json --sarif-out .specmesh/specmesh.sarif --questionnaire-out .specmesh/refinement.md`
 
 ## Rules
 

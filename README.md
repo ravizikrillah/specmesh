@@ -35,7 +35,15 @@
 
 ## Installation
 
-### Zero-Install with `uvx` (Recommended)
+### Global CLI with `uv tool` (Recommended)
+
+Install once so you can run `specmesh` directly from any project directory:
+
+```bash
+uv tool install git+https://github.com/ravizikrillah/specmesh.git
+```
+
+### Zero-Install with `uvx`
 
 ```bash
 uvx --from git+https://github.com/ravizikrillah/specmesh.git specmesh --help
@@ -53,9 +61,9 @@ uv run pytest -v
 ## Quickstart
 
 ```bash
-uv run specmesh init --repo .
-uv run specmesh check --repo . --json-out .specmesh/report.json --sarif-out .specmesh/specmesh.sarif --questionnaire-out .specmesh/refinement.md
-uv run specmesh questionnaire --repo .
+specmesh init
+specmesh check --json-out .specmesh/report.json --sarif-out .specmesh/specmesh.sarif --questionnaire-out .specmesh/refinement.md
+specmesh questionnaire
 ```
 
 ## Installing the Agent Skill
