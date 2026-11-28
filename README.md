@@ -1,4 +1,15 @@
-# SpecMesh
+<p align="center">
+  <img src="./assets/logo.svg" width="540" alt="SpecMesh Logo" />
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.11+" />
+  <a href="https://skills.sh/ravizikrillah/specmesh">
+    <img src="https://img.shields.io/badge/skills.sh-specmesh-38bdf8?style=flat-square&logo=github&logoColor=white" alt="skills.sh" />
+  </a>
+  <img src="https://img.shields.io/badge/SARIF-2.1.0-22c55e?style=flat-square" alt="SARIF 2.1.0" />
+  <img src="https://img.shields.io/badge/License-MIT-64748b?style=flat-square" alt="MIT License" />
+</p>
 
 **Deterministic Cross-Artifact Semantic Coherence & Pre-Refinement Gate for System Analysts.**
 
@@ -10,17 +21,21 @@
 
 ## How It Works
 
-```text
-  [.puml]         [IFA/LLD .md]      [openapi/proto]      [.sql DDL]
-     │                  │                   │                  │
-     ▼                  ▼                   ▼                  ▼
-  [Stage 1: Multi-Parser AST Extraction (sqlglot, pyyaml, PlantUML, MD)]
-                                    │
-                                    ▼
-  [Stage 2: Unified Semantic Architecture Graph (SemanticNode + Edges)]
-                                    │
-                                    ▼
-  [Stage 3: 5 Deterministic Rules -> Terminal / JSON / SARIF + Questionnaire]
+```mermaid
+flowchart TD
+    A["📐 PlantUML &amp; Mermaid<br/>(.puml / .mmd)"] --> S1
+    B["📝 Markdown IFA &amp; LLD<br/>(.md tables &amp; code blocks)"] --> S1
+    C["🔌 OpenAPI / AsyncAPI / Protobuf<br/>(.yaml / .json / .proto)"] --> S1
+    D["🗄️ SQL DDL<br/>(.sql CREATE &amp; ALTER TABLE)"] --> S1
+
+    S1["⚙️ Stage 1: Multi-Parser AST Extraction<br/>(sqlglot, PyYAML, PlantUML/Mermaid, Markdown)"] --> S2
+    S2["🕸️ Stage 2: Unified Semantic Architecture Graph<br/>(SemanticNode + Typed Edges)"] --> S3
+    S3["✅ Stage 3: 8 Deterministic Cross-Artifact Rules"]
+
+    S3 --> O1["🖥️ Terminal / JSON<br/>(exit 0 or 2)"]
+    S3 --> O2["🛡️ SARIF 2.1.0<br/>(PR Line Annotations)"]
+    S3 --> O3["📋 Refinement Gap<br/>Questionnaire (.md)"]
+    S3 --> O4["🌐 Interactive HTML &amp;<br/>FSM Topology Graph"]
 ```
 
 ### Core Rules
